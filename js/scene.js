@@ -58,28 +58,120 @@ function blob(material, sx, sy, sz, x, y, z, lo) {
 
 // Shared by the duck and its outfits, so they cannot drift apart.
 const HEAD_R = 0.82;
+const HEAD_AT = [0.6, 1.6, 0];
 const eyeDir = (s) => new THREE.Vector3(0.86, 0.22, 0.46 * s).normalize();
 
-// A classic bath duck from blobs: plump body, big round head, front-facing oval eyes,
-// wide smiling beak, wing bumps and a perky tail. Faces +x, waterline near y = 0.
+// ---- Sculpting: the duck is one continuous skin, not a pile of balls ----
+// Shapes are described as distance fields, melted together with a soft
+// union, then skinned with a small surface-nets mesher.
+const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+function ell(x, y, z, rx, ry, rz) {
+  const k0 = Math.hypot(x / rx, y / ry, z / rz);
+  const k1 = Math.hypot(x / (rx * rx), y / (ry * ry), z / (rz * rz));
+  return k1 < 1e-6 ? -Math.min(rx, ry, rz) : (k0 * (k0 - 1)) / k1;
+}
+// A capsule whose radius tapers from r1 at a to r2 at b.
+function taper(x, y, z, ax, ay, az, bx, by, bz, r1, r2) {
+  const px = x - ax, py = y - ay, pz = z - az, dx = bx - ax, dy = by - ay, dz = bz - az;
+  const h = clamp01((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz));
+  return Math.hypot(px - dx * h, py - dy * h, pz - dz * h) - lerp(r1, r2, h);
+}
+const rotZ = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return [x * c + y * s, -x * s + y * c]; };
+
+function duckBodyField(x, y, z) {
+  const az = Math.abs(z);
+  // Plump hull with a fuller chest, a little flatter underneath.
+  let d = ell(x + 0.05, y - 0.62, z, 1.3, 0.9, 1.12);
+  d = smin(d, ell(x - 0.5, y - 0.68, z, 0.8, 0.8, 0.96), 0.35);
+  // The back runs up into one broad, swept-up tail with a soft point.
+  d = smin(d, taper(x, y, z * 0.62, -0.66, 0.92, 0, -1.5, 1.66, 0, 0.56, 0.11), 0.45);
+  // Folded wings, low relief on the sides with a soft crease.
+  const [wx, wy] = rotZ(x + 0.16, y - 0.94, -0.36);
+  d = smin(d, ell(wx, wy, az - 0.86, 0.7, 0.4, 0.27), 0.06);
+  // Big round head on a short neck.
+  d = smin(d, ell(x - HEAD_AT[0], y - HEAD_AT[1], z, HEAD_R, HEAD_R, HEAD_R), 0.16);
+  // Cheeks.
+  d = smin(d, ell(x - HEAD_AT[0] - 0.3, y - HEAD_AT[1] + 0.22, az - 0.36, 0.42, 0.36, 0.4), 0.2);
+  return d;
+}
+// In head space: a broad flat bill with a curled tip and a smile line.
+function duckBillField(x, y, z) {
+  const [ux, uy] = rotZ(x - 0.86, y + 0.1, 0.16);
+  let up = ell(ux, uy, z, 0.43, 0.16, 0.52);
+  up = smin(up, ell(x - 1.16, y + 0.0, z, 0.14, 0.09, 0.4), 0.12);
+  up = smin(up, ell(x - 0.62, y - 0.02, z, 0.24, 0.18, 0.34), 0.12);
+  const [lx, ly] = rotZ(x - 0.78, y + 0.27, 0.06);
+  const low = ell(lx, ly, z, 0.27, 0.085, 0.36);
+  return smin(up, low, 0.035);
+}
+
+function skin(field, min, max, cell) {
+  const nx = Math.ceil((max[0] - min[0]) / cell) + 1, ny = Math.ceil((max[1] - min[1]) / cell) + 1, nz = Math.ceil((max[2] - min[2]) / cell) + 1;
+  const vals = new Float32Array(nx * ny * nz);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) vals[at(i, j, k)] = field(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
+  const cells = new Int32Array(nx * ny * nz).fill(-1);
+  const pos = [];
+  const C = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const v = new Float32Array(8);
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    let inside = 0;
+    for (let c = 0; c < 8; c++) { v[c] = vals[at(i + C[c][0], j + C[c][1], k + C[c][2])]; if (v[c] < 0) inside++; }
+    if (inside === 0 || inside === 8) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (const [a, b] of E) {
+      if ((v[a] < 0) === (v[b] < 0)) continue;
+      const t = v[a] / (v[a] - v[b]);
+      sx += C[a][0] + (C[b][0] - C[a][0]) * t; sy += C[a][1] + (C[b][1] - C[a][1]) * t; sz += C[a][2] + (C[b][2] - C[a][2]) * t; n++;
+    }
+    cells[at(i, j, k)] = pos.length / 3;
+    pos.push(min[0] + (i + sx / n) * cell, min[1] + (j + sy / n) * cell, min[2] + (k + sz / n) * cell);
+  }
+  // Slide each point onto the true surface and take its normal from the field.
+  const nor = new Float32Array(pos.length), e = cell * 0.25;
+  for (let p = 0; p < pos.length; p += 3) {
+    for (let pass = 0; pass < 2; pass++) {
+      const x = pos[p], y = pos[p + 1], z = pos[p + 2];
+      let gx = field(x + e, y, z) - field(x - e, y, z), gy = field(x, y + e, z) - field(x, y - e, z), gz = field(x, y, z + e) - field(x, y, z - e);
+      const l = Math.hypot(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l;
+      const d = field(x, y, z);
+      pos[p] -= gx * d; pos[p + 1] -= gy * d; pos[p + 2] -= gz * d;
+      nor[p] = gx; nor[p + 1] = gy; nor[p + 2] = gz;
+    }
+  }
+  const idx = [];
+  const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d); };
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const s = vals[at(i, j, k)] < 0;
+    if (s !== (vals[at(i + 1, j, k)] < 0)) quad(cells[at(i, j - 1, k - 1)], cells[at(i, j, k - 1)], cells[at(i, j, k)], cells[at(i, j - 1, k)], !s);
+    if (s !== (vals[at(i, j + 1, k)] < 0)) quad(cells[at(i - 1, j, k - 1)], cells[at(i - 1, j, k)], cells[at(i, j, k)], cells[at(i, j, k - 1)], !s);
+    if (s !== (vals[at(i, j, k + 1)] < 0)) quad(cells[at(i - 1, j - 1, k)], cells[at(i, j - 1, k)], cells[at(i, j, k)], cells[at(i - 1, j, k)], !s);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+const duckBodyGeo = (lo) => geom('duckBody' + lo, () => skin(duckBodyField, [-1.9, -0.45, -1.3], [1.75, 2.6, 1.3], lo ? 0.085 : 0.04));
+const duckBillGeo = (lo) => geom('duckBill' + lo, () => skin(duckBillField, [0.3, -0.5, -0.6], [1.4, 0.3, 0.6], lo ? 0.05 : 0.022));
+
+// A classic bath duck: one plump skin with a swept-up tail, a big round
+// head, a broad bill and eyes that look forward.
+// The duck faces +x.
 function makeDuck(color, { hero = false } = {}) {
   const g = new THREE.Group();
   const body = mat('duck' + color, () => vinyl(color));
   const beak = mat('beak' + color, () => vinyl(color === ACID ? PINK : ACID, { roughness: 0.35 }));
   const eye = eyeMat(color === INK ? PINK : INK);
   const lo = !hero;
-  g.add(blob(body, 1.25, 0.95, 1.18, 0, 0.6, 0, lo));
-  g.add(blob(body, 0.8, 0.72, 0.98, 0.42, 0.62, 0, lo));
-  const tail = blob(body, 0.42, 0.3, 0.4, -1.12, 1.0, 0, lo); tail.rotation.z = -0.9; g.add(tail);
-  const tailTip = blob(body, 0.2, 0.15, 0.2, -1.36, 1.26, 0, lo); tailTip.rotation.z = -1.0; g.add(tailTip);
-  for (const s of [1, -1]) { const w = blob(body, 0.5, 0.36, 0.22, -0.22, 0.98, 0.98 * s, lo); w.rotation.set(0.24 * s, 0.1 * s, -0.5); g.add(w); }
-  const head = new THREE.Group(); head.position.set(0.62, 1.62, 0); g.add(head);
-  head.add(blob(body, HEAD_R, HEAD_R, HEAD_R, 0, 0, 0, lo));
-  const lipA = blob(beak, 0.36, 0.17, 0.5, 0.84, -0.11, 0, lo); lipA.rotation.z = 0.14; head.add(lipA);
-  const lipB = blob(beak, 0.28, 0.1, 0.4, 0.8, -0.27, 0, lo); lipB.rotation.z = 0.05; head.add(lipB);
+  g.add(new THREE.Mesh(duckBodyGeo(lo), body));
+  const head = new THREE.Group(); head.position.set(HEAD_AT[0], HEAD_AT[1], HEAD_AT[2]); g.add(head);
+  head.add(new THREE.Mesh(duckBillGeo(lo), beak));
   for (const s of [1, -1]) {
     const d = eyeDir(s);
-    const e = blob(eye, 0.1, 0.135, 0.07, d.x * HEAD_R * 0.95, d.y * HEAD_R * 0.95, d.z * HEAD_R * 0.95, true);
+    const e = blob(eye, 0.115, 0.155, 0.07, d.x * HEAD_R * 0.95, d.y * HEAD_R * 0.95, d.z * HEAD_R * 0.95, true);
     e.lookAt(d.clone().multiplyScalar(4)); head.add(e);
     if (hero) head.add(blob(mat('glint', () => new THREE.MeshBasicMaterial({ color: WHITE })), 0.03, 0.03, 0.03, d.x * HEAD_R * 1.04 + 0.01, d.y * HEAD_R * 1.04 + 0.06, d.z * HEAD_R * 1.04, true));
   }
@@ -87,7 +179,6 @@ function makeDuck(color, { hero = false } = {}) {
   return g;
 }
 
-// Outfits for the hero duck: the part of the logo that changes per edition.
 function makeOutfits(head) {
   const outfits = {};
   const black = new THREE.MeshPhysicalMaterial({ color: INK, roughness: 0.08, clearcoat: 1 });
