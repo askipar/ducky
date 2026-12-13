@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Duckies: a queer day party in Tāmaki Makaurau Auckland</title>
+<meta name="claude:search" content="Landing page for Duckies, a queer day party. A scrolling page over a 3D pool scene with a pink rubber duck and inflatables that moves from afternoon sun to night as you scroll. Bold pink, black and acid green labels, an outfit picker for the duck logo, edition cards and a sign-up form.">
+<meta name="description" content="Duckies is a queer day party. House, techno and gay summer pop, with more inflatables than sense.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Climate+Crisis:YEAR@1979..2050&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#party">Skip to the party</a>
+<div class="bar" aria-hidden="true"></div>
+<div class="loader" id="loader" aria-hidden="true"><p>Filling the pool…</p></div>
+<canvas id="scene" aria-hidden="true"></canvas>
+
+<!-- The duck. main.js copies this into every empty .duck slot. -->
+<template id="duck-tpl">
+<svg viewBox="52 -44 364 382" aria-hidden="true" focusable="false">
+<path class="d" d="M70 215 C48 175 56 138 82 122 C96 160 124 178 172 178 L282 178 C334 178 364 210 360 252 C355 304 304 334 222 334 C132 334 82 304 70 252 Z"/>
+<circle class="d" cx="272" cy="118" r="78"/>
+<path class="d" d="M336 108 L408 124 L336 150 Z"/>
+<circle class="e" cx="292" cy="104" r="15"/>
+<g data-o="shades"><rect x="236" y="82" width="116" height="42" rx="14" fill="#0a0a0a"/><rect x="196" y="92" width="50" height="12" fill="#0a0a0a"/></g>
+<g data-o="hat"><path d="M222 62 L318 50 L262 -40 Z" fill="#c6ff00"/><circle cx="262" cy="-36" r="8" fill="#fff"/></g>
+<g data-o="crown"><path d="M212 66 L206 -6 L240 28 L270 -22 L300 28 L336 -6 L328 66 Z" fill="#ffc93c"/></g>
+</svg>
+</template>
+
+<header class="nav">
+  <a class="logo logo--nav" href="#top" aria-label="Duckies, back to top"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="none"></span></span>ES</span></a>
+  <nav class="nav__links" aria-label="Main">
+    <a href="#party">The party</a>
+    <a href="#editions">Editions</a>
+    <button class="nav__sound" id="sound" type="button" aria-pressed="true">Squeaks on</button>
+    <a class="is-cta" href="#list">Get on the list</a>
+  </nav>
+</header>
+
+<main class="page" id="top">
+
+<section class="hero">
+  <div class="wrap" style="width:100%">
+    <div class="hero__copy half">
+      <p class="eyebrow label label--acid">A queer day party · Tāmaki Makaurau Auckland</p>
+      <h1 class="logo logo--hero logo--bob"><span class="sr">Duckies</span><span class="logo__label" aria-hidden="true">DUCK<span class="logo__i">I<span class="duck" data-outfit="none" data-follow></span></span>ES</span></h1>
+      <p class="hero__strap"><span class="label tilt-l">The day party</span><br><span class="label label--pink tilt-r">that quacks back.</span></p>
+      <p class="lede label label--white">House, techno and gay summer pop, from afternoon sun to lights up. Inflatables everywhere. Bring your flock.</p>
+      <div class="hero__cta">
+        <a class="btn btn--pink" href="#list">Get on the list</a>
+        <a class="btn btn--ghost" href="#party">What's in the pond</a>
+      </div>
+      <p class="hero__hint label" id="hint">Psst. Poke the duck. Tap the water.</p>
+    </div>
+  </div>
+  <div class="badge" aria-hidden="true">
+    <svg viewBox="0 0 200 200"><defs><path id="circ" d="M100 100 m-78 0 a78 78 0 1 1 156 0 a78 78 0 1 1 -156 0"/></defs>
+      <circle cx="100" cy="100" r="98" fill="#c6ff00" stroke="#0a0a0a" stroke-width="3"/>
+      <!-- PLACEHOLDER: no date or venue is confirmed yet. -->
+      <text><textPath href="#circ">FIRST EDITION · DATE DROPPING SOON · </textPath></text>
+      <circle cx="100" cy="100" r="34" fill="#ff2e93" stroke="#0a0a0a" stroke-width="3"/>
+    </svg>
+  </div>
+</section>
+
+<div class="marquees" aria-hidden="true">
+  <div class="marquee marquee--a"><span><b>GET DUCKED</b><b>✺</b><b>DAY PARTY</b><b>✺</b><b>HOUSE</b><b>✺</b><b>TECHNO</b><b>✺</b><b>GAY SUMMER POP</b><b>✺</b><b>INFLATABLES</b><b>✺</b></span><span><b>GET DUCKED</b><b>✺</b><b>DAY PARTY</b><b>✺</b><b>HOUSE</b><b>✺</b><b>TECHNO</b><b>✺</b><b>GAY SUMMER POP</b><b>✺</b><b>INFLATABLES</b><b>✺</b></span></div>
+  <div class="marquee marquee--b"><span><b>BRING YOUR FLOCK</b><b>✺</b><b>SUN UP</b><b>✺</b><b>FLOATIES OUT</b><b>✺</b><b>LIGHTS UP AT TEN</b><b>✺</b><b>QUACK</b><b>✺</b></span><span><b>BRING YOUR FLOCK</b><b>✺</b><b>SUN UP</b><b>✺</b><b>FLOATIES OUT</b><b>✺</b><b>LIGHTS UP AT TEN</b><b>✺</b><b>QUACK</b><b>✺</b></span></div>
+</div>
+
+<section id="party">
+  <div class="wrap">
+    <div class="half">
+      <h2 class="h2 rv"><span class="label label--pink tilt-l">From float</span><br><span class="label tilt-r">to rave.</span></h2>
+      <p class="lede panel rv" style="margin-top:22px">Duckies is a day party for the queers, the dancers and the gloriously unserious. It starts as a hang in the sun and ends as a rave. Keep scrolling and watch the day go by.</p>
+      <!-- PLACEHOLDER: times follow the 3pm to 10pm idea and are not confirmed. -->
+      <ol class="arc">
+        <li class="step rv"><span class="step__time label label--acid">3PM</span><h3 class="label label--white">Float in</h3><p class="panel">Sun out, sunnies on. Find your people, find a floatie, find a drink.</p></li>
+        <li class="step rv"><span class="step__time label label--acid">5PM</span><h3 class="label label--white">Warm up</h3><p class="panel">Day house rolls in. The dance floor fills from the edges.</p></li>
+        <li class="step rv"><span class="step__time label label--pink">7PM</span><h3 class="label label--white">Golden hour</h3><p class="panel">Performers take over. The art starts looking back at you.</p></li>
+        <li class="step rv"><span class="step__time label label--pink">9PM</span><h3 class="label label--white">Lift off</h3><p class="panel">Techno. Lasers. A pop banger exactly when you need one.</p></li>
+        <li class="step rv"><span class="step__time label">10PM</span><h3 class="label label--white">Lights up</h3><p class="panel">Done by ten. What you do next is your business.</p></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="pond">
+  <div class="wrap">
+    <h2 class="h2 rv"><span class="label label--acid tilt-r">What's in</span><br><span class="label label--pink tilt-l">the pond.</span></h2>
+    <ul class="pond">
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="22" fill="none" stroke="#0a0a0a" stroke-width="9"/><path d="M28 6 A22 22 0 0 1 50 28" fill="none" stroke="#ff2e93" stroke-width="9"/></svg><h3>Inflatables</h3><p>Ducks. Unicorns. Things you should not ride but will.</p></li>
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><rect x="12" y="4" width="32" height="48" fill="#0a0a0a"/><circle cx="28" cy="36" r="10" fill="#c6ff00"/><circle cx="28" cy="16" r="5" fill="#fff"/></svg><h3>Sound</h3><p>Day house into techno, with gay summer pop when it counts.</p></li>
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 4 L34 22 L52 22 L38 33 L44 52 L28 40 L12 52 L18 33 L4 22 L22 22 Z" fill="#0a0a0a"/></svg><h3>Performance</h3><p>Shows that turn up when you least expect them.</p></li>
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="30" r="20" fill="#0a0a0a"/><path d="M8 30 H48 M28 10 V50 M13 18 H43 M13 42 H43" stroke="#fff" stroke-width="2"/><path d="M28 0 V10" stroke="#0a0a0a" stroke-width="3"/></svg><h3>Art and installations</h3><p>Built to be walked into, climbed on and photographed badly.</p></li>
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><rect x="14" y="4" width="28" height="48" fill="#0a0a0a"/><path d="M14 4 L30 10 V52 L14 52 Z" fill="#ff2e93"/><circle cx="26" cy="30" r="2.5" fill="#0a0a0a"/></svg><h3>A new door every time</h3><p>Duckies is a universe. Each edition opens another part of it.</p></li>
+      <li class="card rv" data-tilt><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="18" cy="22" r="9" fill="#0a0a0a"/><circle cx="38" cy="22" r="9" fill="#0a0a0a"/><path d="M4 50 C6 36 30 36 32 50 Z M24 50 C26 36 50 36 52 50 Z" fill="#0a0a0a"/></svg><h3>Your flock</h3><p>Come with friends or leave with some. Everyone looks after everyone.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="editions">
+  <div class="wrap">
+    <h2 class="h2 rv"><span class="label tilt-l">Same duck.</span><br><span class="label label--pink tilt-r">New outfit.</span></h2>
+    <p class="lede panel rv half" style="margin-top:22px">The wordmark stays put. The duck dresses for the occasion. Try it on:</p>
+    <div class="dress rv" role="group" aria-label="Dress the duck">
+      <button type="button" data-outfit="none" aria-pressed="true">Naked</button>
+      <button type="button" data-outfit="shades" aria-pressed="false">Sunnies</button>
+      <button type="button" data-outfit="hat" aria-pressed="false">Party hat</button>
+      <button type="button" data-outfit="crown" aria-pressed="false">Crown</button>
+    </div>
+    <!-- PLACEHOLDER: editions, names and order are ideas, not announcements. -->
+    <div class="editions" tabindex="0" aria-label="Editions">
+      <article class="edition edition--pool rv">
+        <div class="edition__art"><span class="logo"><span class="logo__label"><svg class="wave" viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 V6 Q12.5 0 25 6 T50 6 T75 6 T100 6 T125 6 T150 6 T175 6 T200 6 T225 6 T250 6 T275 6 T300 6 T325 6 T350 6 T375 6 T400 6 V12 Z"/></svg>DUCK<span class="logo__i">I<span class="duck" data-outfit="shades"></span></span>ES</span></span></div>
+        <div class="edition__info"><span class="edition__tag">Date dropping soon</span><h3>Pool party</h3><p>The label becomes the pool. Togs encouraged.</p></div>
+      </article>
+      <article class="edition edition--pride rv">
+        <div class="edition__art"><span class="logo"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="none"></span></span>ES</span></span></div>
+        <div class="edition__info"><span class="edition__tag">To be announced</span><h3>Pride</h3><p>The rainbow stack comes out. Loudly.</p></div>
+      </article>
+      <article class="edition edition--ball rv">
+        <div class="edition__art"><span class="logo"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="crown"></span></span>ES</span></span></div>
+        <div class="edition__info"><span class="edition__tag">To be announced</span><h3>The ball</h3><p>Crowns on. Bow to nobody.</p></div>
+      </article>
+      <article class="edition rv">
+        <div class="edition__art"><div class="door" aria-hidden="true"></div></div>
+        <div class="edition__info"><span class="edition__tag">Classified</span><h3>The next door</h3><p>We know what is behind it. You do not. Yet.</p></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="list" class="list">
+  <div class="wrap">
+    <div class="half">
+      <h2 class="h2 rv"><span class="label label--pink tilt-r">Get on</span><br><span class="label label--acid tilt-l">the list.</span></h2>
+      <div class="panel rv" style="margin-top:22px">
+        <p class="lede">First in the pond hears first. Dates, tickets and whatever is behind the next door.</p>
+        <form id="signup" novalidate>
+          <label for="email">Your email</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <button class="btn btn--pink" type="submit">Count me in</button>
+        </form>
+        <p class="list__note" id="signup-note" role="status" aria-live="polite"></p>
+      </div>
+      <h3 class="h2 rv" style="margin-top:clamp(50px,9vh,110px);font-size:clamp(24px,3.4vw,52px)"><span class="label">Pond rules.</span></h3>
+      <!-- PLACEHOLDER: house rules are draft copy. -->
+      <ol class="rules panel rv" style="margin-top:18px">
+        <li>Be kind.</li>
+        <li>Ask first. Always.</li>
+        <li>Water between laps.</li>
+        <li>Share the floaties.</li>
+        <li>Hate gets thrown out with the pool water.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <svg class="divider" viewBox="0 0 1200 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34 V18 Q50 0 100 18 T200 18 T300 18 T400 18 T500 18 T600 18 T700 18 T800 18 T900 18 T1000 18 T1100 18 T1200 18 V34 Z"/></svg>
+  <span class="logo"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="none" data-follow></span></span>ES</span></span>
+  <p class="lede">See you in the pond.</p>
+  <nav aria-label="Footer">
+    <!-- PLACEHOLDER: the Instagram handle has not been checked or registered. -->
+    <a href="#top">Instagram (handle to come)</a>
+    <a href="#list">Get on the list</a>
+    <a href="#top">Back to the top</a>
+  </nav>
+  <small>Made in Tāmaki Makaurau. © Duckies.</small>
+</footer>
+
+</main>
+
+<div class="clock" aria-hidden="true"><span class="clock__dial"></span><span id="clock">3:00 PM</span></div>
+</body>
+</html>
