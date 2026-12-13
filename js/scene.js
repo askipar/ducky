@@ -375,7 +375,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     const cy = lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)) - pointer.sy * 0.25;
     camera.position.set(Math.sin(a) * rad, cy, Math.cos(a) * rad);
     look.set(0, lerp(1.35, 2.3, smooth(0.6, 1, p)), 0); camera.lookAt(look);
-    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) + 0.28; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, dt * 1.5); }
+    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.45; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, dt * 1.5); }
 
     renderer.render(scene, camera);
     if (!ready) { ready = true; canvas.dispatchEvent(new Event('sceneready')); }

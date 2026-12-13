@@ -36,7 +36,7 @@ button, input { font: inherit; color: inherit; }
 
 /* Progress bar and party clock */
 .bar { position: fixed; left: 0; top: 0; height: 5px; width: 100%; z-index: 50; background: linear-gradient(90deg, var(--pink), var(--acid)); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); }
-.clock { position: fixed; left: var(--pad); bottom: 18px; z-index: 40; display: flex; align-items: center; gap: 10px; background: var(--ink); color: var(--white); padding: 8px 14px 8px 10px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 4px 4px 0 var(--pink); }
+.clock { position: fixed; right: var(--pad); bottom: 18px; z-index: 40; display: flex; align-items: center; gap: 10px; background: var(--ink); color: var(--white); padding: 8px 14px 8px 10px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 4px 4px 0 var(--pink); }
 .clock__dial { width: 22px; height: 22px; border-radius: 50%; background: var(--acid); position: relative; flex: none; }
 .clock__dial::after { content: ''; position: absolute; left: 50%; top: 50%; width: 2px; height: 9px; background: var(--ink); transform-origin: 50% 0; transform: rotate(calc(var(--p, 0) * 360deg + 180deg)); }
 
@@ -101,7 +101,7 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; }
 .badge svg { width: 100%; height: 100%; animation: spin 16s linear infinite; }
 .badge text { font-family: var(--body); font-weight: 700; font-size: 15.5px; letter-spacing: .12em; fill: var(--ink); }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 899px) { .hero { align-items: flex-start; } .badge { top: auto; bottom: 90px; } }
+@media (max-width: 899px) { .hero { align-items: flex-start; } .badge { display: none; } }
 
 /* Marquee */
 .marquees { padding: 26px 0; overflow: hidden; }
