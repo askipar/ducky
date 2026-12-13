@@ -1,0 +1,11 @@
+Fonts served with this page. Both are under the SIL Open Font License 1.1
+(https://openfontlicense.org), which allows bundling and web use.
+
+Climate Crisis      Copyright the Climate Crisis project authors
+                    (https://github.com/dancoull/ClimateCrisis). Variable font, YEAR axis 1979-2050.
+Space Grotesk       Copyright the Space Grotesk project authors
+                    (https://github.com/floriankarsten/space-grotesk). Variable font, weights used: 500 and 700.
+
+Files are the latin (and for Space Grotesk also latin-ext, for macrons) subsets as
+served by Google Fonts on 13 Dec 2026. Check the copyright lines against the font
+repositories before a public launch.
