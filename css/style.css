@@ -41,7 +41,7 @@ button, input { font: inherit; color: inherit; }
 .clock__dial::after { content: ''; position: absolute; left: 50%; top: 50%; width: 2px; height: 9px; background: var(--ink); transform-origin: 50% 0; transform: rotate(calc(var(--p, 0) * 360deg + 180deg)); }
 
 /* Nav */
-.nav { position: fixed; top: 5px; left: 0; right: 0; z-index: 45; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px var(--pad); }
+.nav { position: fixed; top: 5px; left: 0; right: 0; z-index: 45; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 6px var(--pad); }
 .nav__links { display: flex; align-items: center; gap: 6px; }
 .nav__links a, .nav__sound { background: var(--ink); color: var(--white); text-decoration: none; padding: 7px 12px; font-weight: 700; font-size: 15px; border: 0; cursor: pointer; }
 .nav__links a:hover, .nav__sound:hover { background: var(--acid); color: var(--ink); }
@@ -49,22 +49,20 @@ button, input { font: inherit; color: inherit; }
 @media (max-width: 720px) { .nav__links a:not(.is-cta) { display: none; } }
 
 /* Logo: DUCKIES on a label with the hero duck sitting on top of the I. Sized in em. */
-.logo { display: inline-block; font-family: var(--display); font-size: 28px; line-height: 1; white-space: nowrap; padding-top: 1.66em; text-decoration: none; color: var(--ink); }
-.logo__label { position: relative; display: inline-block; background: var(--pink); color: var(--ink); padding: .08em .34em .16em; }
+/* Locked logo: "Eye as the dot", take 1 (pink) and take 4 (inverted). The duck is the same colour as the
+   label and sits behind the word, so only its head (above) and belly (below) show. Its eye is the dot on the I. */
+.logo { display: inline-block; font-family: var(--display); font-size: 28px; line-height: 1; white-space: nowrap; padding: 1.05em 0 2.05em; text-decoration: none; color: var(--ink); }
+.logo__label { position: relative; isolation: isolate; display: inline-block; background: var(--pink); color: var(--ink); padding: .08em .34em .16em; }
 .logo__i { position: relative; display: inline-block; }
-.duck { position: absolute; left: 50%; bottom: 100%; width: 1.92em; transform: translate(-45%, -.04em); pointer-events: none; }
+.duck { position: absolute; z-index: -1; left: 50%; top: -2.224em; width: 5.1em; margin-left: -3.362em; pointer-events: none; }
 .duck svg { width: 100%; height: auto; overflow: visible; }
 .duck .d { fill: var(--pink); }
 .duck .e { fill: var(--ink); }
 .duck [data-o] { opacity: 0; transform: scale(.4); transform-origin: 272px 60px; transition: opacity .25s, transform .35s cubic-bezier(.3, 1.8, .5, 1); }
-.duck[data-outfit='shades'] [data-o='shades'], .duck[data-outfit='hat'] [data-o='hat'], .duck[data-outfit='crown'] [data-o='crown'] { opacity: 1; transform: none; }
-.duck[data-outfit='shades'] .e { opacity: 0; }
-.logo--nav { font-size: 22px; padding-top: 0; }
-.logo--nav .duck { width: 1.1em; }
+/* Outfits are not drawn on the logo duck for now: its eye is the dot on the I, and sunnies would hide it. */
+.logo--nav { font-size: 22px; padding: 1.05em 0 0; }
 .logo--hero { font-size: clamp(38px, 11.4vw, 60px); }
-@media (min-width: 900px) { .logo--hero { font-size: clamp(60px, 6.2vw, 104px); } }
-.logo--bob .duck { animation: bob 3.2s ease-in-out infinite; }
-@keyframes bob { 50% { transform: translate(-45%, -.12em) rotate(-3deg); } }
+@media (min-width: 900px) { .logo--hero { font-size: clamp(52px, min(6.2vw, 8.2vh), 104px); } }
 
 /* Labels and type */
 .label { display: inline-block; padding: .14em .42em .2em; background: var(--ink); color: var(--white); }
@@ -92,7 +90,7 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; }
 .panel { background: var(--white); border: 3px solid var(--ink); box-shadow: 8px 8px 0 var(--ink); padding: clamp(18px, 2.4vw, 34px); }
 
 /* Hero */
-.hero { min-height: 100vh; min-height: 100svh; display: flex; align-items: center; padding-top: 96px; }
+.hero { min-height: 100vh; min-height: 100svh; display: flex; align-items: center; padding-top: 134px; }
 .hero__copy { display: flex; flex-direction: column; align-items: flex-start; gap: clamp(14px, 2vh, 24px); }
 .hero__strap { font-family: var(--display); font-size: clamp(20px, 2.6vw, 40px); line-height: 1.08; }
 .hero__cta { display: flex; flex-wrap: wrap; gap: 14px; }
@@ -142,11 +140,12 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; }
 .edition--pool { background: var(--pink); }
 .edition--pool .logo__label { background: var(--ink); color: var(--pink); }
 .edition--pool .duck .d { fill: var(--ink); }
-.edition--pool .duck .e, .edition--pool .duck [data-o='shades'] * { fill: var(--pink); }
+.edition--pool .duck .e { fill: var(--pink); }
 .wave { position: absolute; left: 0; bottom: 100%; width: 100%; height: .22em; }
 .wave path { fill: var(--ink); }
 .edition--pride .logo__label { box-shadow: .1em .1em 0 #ff1f3d, .2em .2em 0 #ff8a00, .3em .3em 0 #ffe600, .4em .4em 0 #1fd655, .5em .5em 0 #1e6bff, .6em .6em 0 #9b2bff; }
 .edition--ball .logo__label { background: var(--acid); }
+.edition--ball .duck .d { fill: var(--acid); }
 .door { width: 120px; height: 190px; background: #000; border: 3px solid var(--pink); position: relative; box-shadow: 0 0 60px rgba(255, 46, 147, .55); }
 .door::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 34%; background: var(--pink); transform-origin: 0 50%; transform: skewY(-9deg); animation: ajar 3.4s ease-in-out infinite; }
 .door::after { content: '?'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-family: var(--display); font-size: 46px; color: var(--acid); }
@@ -176,7 +175,7 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .marquee > span, .badge svg, .logo--bob .duck, .door::before { animation: none; }
+  .marquee > span, .badge svg, .door::before { animation: none; }
   .rv { opacity: 1; translate: 0 0; transition: none; }
   .h2, .btn, .card { transition: none; }
 }

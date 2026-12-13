@@ -72,10 +72,10 @@ function makeDuck(color, { hero = false } = {}) {
   g.add(blob(body, 0.8, 0.72, 0.98, 0.42, 0.62, 0, lo));
   const tail = blob(body, 0.42, 0.3, 0.4, -1.12, 1.0, 0, lo); tail.rotation.z = -0.9; g.add(tail);
   const tailTip = blob(body, 0.2, 0.15, 0.2, -1.36, 1.26, 0, lo); tailTip.rotation.z = -1.0; g.add(tailTip);
-  for (const s of [1, -1]) { const w = blob(body, 0.62, 0.46, 0.26, -0.2, 0.92, 1.02 * s, lo); w.rotation.set(0.2 * s, 0.12 * s, -0.42); g.add(w); }
+  for (const s of [1, -1]) { const w = blob(body, 0.5, 0.36, 0.22, -0.22, 0.98, 0.98 * s, lo); w.rotation.set(0.24 * s, 0.1 * s, -0.5); g.add(w); }
   const head = new THREE.Group(); head.position.set(0.62, 1.62, 0); g.add(head);
   head.add(blob(body, HEAD_R, HEAD_R, HEAD_R, 0, 0, 0, lo));
-  const lipA = blob(beak, 0.36, 0.13, 0.5, 0.84, -0.12, 0, lo); lipA.rotation.z = 0.14; head.add(lipA);
+  const lipA = blob(beak, 0.36, 0.17, 0.5, 0.84, -0.11, 0, lo); lipA.rotation.z = 0.14; head.add(lipA);
   const lipB = blob(beak, 0.28, 0.1, 0.4, 0.8, -0.27, 0, lo); lipB.rotation.z = 0.05; head.add(lipB);
   for (const s of [1, -1]) {
     const d = eyeDir(s);
@@ -382,7 +382,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     const cy = lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)) - pointer.sy * 0.25;
     camera.position.set(Math.sin(a) * rad, cy, Math.cos(a) * rad);
     look.set(0, lerp(1.35, 2.3, smooth(0.6, 1, p)), 0); camera.lookAt(look);
-    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.45; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, dt * 1.5); }
+    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.95; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, dt * 1.5); }
 
     renderer.render(scene, camera);
     if (!ready) { ready = true; canvas.dispatchEvent(new Event('sceneready')); }
