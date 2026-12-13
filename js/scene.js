@@ -437,7 +437,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     if (drops.length >= 40) { const old = drops.shift(); scene.remove(old.obj); floaters.splice(floaters.indexOf(old), 1); }
     const d = makeDuck(DROP_COLORS[Math.floor(Math.random() * DROP_COLORS.length)]);
     const s = 0.24 + Math.random() * 0.2; d.scale.setScalar(s);
-    const f = addFloater(d, { x, z, rot: Math.random() * 6.3, orbit: (Math.random() - 0.5) * 0.06, base: -0.03 * s, poke: true, hopY: 7 + delay * 9, hopV: 0, falling: true });
+    const f = addFloater(d, { x, z, rot: Math.random() * 6.3, orbit: (Math.random() - 0.5) * 0.06, base: -0.03 * s, poke: true, hopY: reduced ? 0 : 7 + delay * 9, hopV: 0, falling: !reduced });
     drops.push(f);
   }
 
@@ -451,7 +451,13 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     renderer.setSize(w, h, false); camera.aspect = w / h; portrait = w / h < 0.85;
     camera.fov = portrait ? 50 : 38;
     // Push the duck to the right on wide screens and down on phones, so the copy has room.
-    if (portrait) camera.setViewOffset(w, h, 0, -h * 0.2, w, h); else camera.setViewOffset(w, h, -w * 0.2, -h * 0.03, w, h);
+    if (portrait) {
+      // Sit the duck in the gap between the hero buttons and the bottom of the screen.
+      const cta = document.querySelector('.hero__cta');
+      const bottom = cta ? cta.getBoundingClientRect().bottom + window.scrollY : h * 0.7;
+      const centre = Math.min(0.83, Math.max(0.7, (bottom + h) / 2 / h + 0.02));
+      camera.setViewOffset(w, h, 0, -h * (centre - 0.47), w, h);
+    } else camera.setViewOffset(w, h, -w * 0.2, -h * 0.03, w, h);
     camera.updateProjectionMatrix();
   }
 
@@ -475,7 +481,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     if (!running) return;
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    time += dt * (reduced ? 0.25 : 1);
+    time += dt * (reduced ? 0 : 1); // reduced motion: still water, the view only moves when you scroll or poke
     progress += (target - progress) * Math.min(1, dt * 4);
     pointer.sx += (pointer.x - pointer.sx) * Math.min(1, dt * 3); pointer.sy += (pointer.y - pointer.sy) * Math.min(1, dt * 3);
     const p = progress;
@@ -504,7 +510,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
 
     // Floaters
     for (const f of floaters) {
-      if (f.orbit) f.a += f.orbit * dt;
+      if (f.orbit && !reduced) f.a += f.orbit * dt;
       const x = f.r ? Math.cos(f.a) * f.r : f.x, z = f.r ? Math.sin(f.a) * f.r : f.z;
       const h = waveH(x, z, time);
       if (f.hopV || f.hopY > 0) {
@@ -512,7 +518,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
         if (f.hopY <= 0) { if (f.falling || f.hopV < -3) ripple(x, z, f.hero ? 2.4 : 1); f.hopY = 0; f.hopV = 0; f.falling = false; }
       }
       if (f.twirl) { f.rot += f.twirl * dt; f.twirl *= Math.pow(0.04, dt); if (Math.abs(f.twirl) < 0.05) f.twirl = 0; }
-      f.rot += f.spin * dt;
+      if (!reduced) f.rot += f.spin * dt;
       f.obj.position.set(x, h + f.base + f.hopY, z);
       const sx = waveH(x + 0.5, z, time) - waveH(x - 0.5, z, time), sz = waveH(x, z + 0.5, time) - waveH(x, z - 0.5, time);
       f.obj.rotation.set(-sz * 0.9 * f.tilt + Math.sin(time * 1.3 + f.phase) * 0.04, f.rot, sx * 0.9 * f.tilt + Math.sin(time * 1.1 + f.phase) * 0.05);
@@ -527,7 +533,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     const cy = lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)) - pointer.sy * 0.25;
     camera.position.set(Math.sin(a) * rad, cy, Math.cos(a) * rad);
     look.set(0, lerp(1.35, 2.3, smooth(0.6, 1, p)), 0); camera.lookAt(look);
-    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.95; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, dt * 1.5); }
+    if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.95; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, reduced ? 1 : dt * 1.5); }
 
     renderer.render(scene, camera);
     if (!ready) { ready = true; canvas.dispatchEvent(new Event('sceneready')); }

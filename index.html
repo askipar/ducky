@@ -8,10 +8,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Secret preview: keeps search engines away. Remove this line at public launch. -->
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#ff2e93">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Duckies">
+<meta property="og:description" content="Queer day parties in Tāmaki Makaurau Auckland. A hang in the sun that ends in a boogie.">
+<meta property="og:image" content="og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preload" href="fonts/climate-crisis-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/style.css">
+<!-- Start fetching the 3D code straight away, in parallel with the page. -->
+<link rel="modulepreload" href="js/scene.js">
+<link rel="modulepreload" href="vendor/three.module.js">
+<link rel="modulepreload" href="vendor/three.core.js">
 <script type="module" src="js/main.js"></script>
+<!-- Without scripts there is no loader to lift and nothing to reveal, so show everything. -->
+<noscript><style>.loader { display: none; } .rv { opacity: 1; translate: 0 0; } .nav .logo--nav { opacity: 1; visibility: visible; }</style></noscript>
 </head>
 <body>
 <a class="skip" href="#party">Skip to the party</a>
@@ -32,15 +47,21 @@
 </svg>
 </template>
 
-<header class="nav">
+<header class="nav" id="nav">
   <a class="logo logo--nav" href="#top" aria-label="Duckies, back to top"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="none"></span></span>ES</span></a>
   <nav class="nav__links" aria-label="Main">
     <a href="#party">The party</a>
     <a href="#formats">Day and night</a>
     <a href="#editions">Editions</a>
-    <button class="nav__sound" id="sound" type="button" aria-pressed="true">Squeaks on</button>
-    <a class="is-cta" href="#list">Get on the list</a>
   </nav>
+  <div class="nav__tools">
+    <span class="clock" aria-hidden="true"><span class="clock__dial"></span><span id="clock">3:00 PM</span></span>
+    <button class="nav__sound" id="sound" type="button" aria-pressed="true" aria-label="Squeak sounds">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9 H8 L14 4 V20 L8 15 H3 Z" fill="currentColor"/><path class="nav__sound-waves" d="M17 8.5 Q20 12 17 15.5 M19.6 6 Q24 12 19.6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="nav__sound-off" d="M17 9 L23 15 M23 9 L17 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="nav__sound-text" id="sound-text">Squeaks on</span>
+    </button>
+    <a class="is-cta" href="#list">Get on the list</a>
+  </div>
 </header>
 
 <main class="page" id="top">
@@ -158,7 +179,7 @@
         <p class="lede">First in the pond hears first. Dates, tickets and whatever is behind the next door.</p>
         <form id="signup" novalidate>
           <label for="email">Your email</label>
-          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <input id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" aria-describedby="signup-note" required>
           <button class="btn btn--pink" type="submit">Count me in</button>
         </form>
         <p class="list__note" id="signup-note" role="status" aria-live="polite"></p>
@@ -181,8 +202,8 @@
   <span class="logo"><span class="logo__label">DUCK<span class="logo__i">I<span class="duck" data-outfit="none" data-follow></span></span>ES</span></span>
   <p class="lede">See you in the pond.</p>
   <nav aria-label="Footer">
-    <!-- PLACEHOLDER: the Instagram handle has not been checked or registered. -->
-    <a href="#top">Instagram (handle to come)</a>
+    <!-- PLACEHOLDER: the Instagram handle has not been checked or registered. Make this a link when it exists. -->
+    <span>Instagram soon</span>
     <a href="#list">Get on the list</a>
     <a href="#top">Back to the top</a>
   </nav>
@@ -191,6 +212,5 @@
 
 </main>
 
-<div class="clock" aria-hidden="true"><span class="clock__dial"></span><span id="clock">3:00 PM</span></div>
 </body>
 </html>

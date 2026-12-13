@@ -11,7 +11,12 @@ for (const slot of $$('.duck')) if (!slot.firstElementChild) slot.appendChild(tp
 // Loader
 const loader = $('#loader');
 const doneLoading = () => loader && loader.classList.add('is-done');
-setTimeout(doneLoading, 4500);
+// The words are ready long before the 3D pool is, so the loader only waits for the fonts (1.2 s at most).
+// The pool fades in behind the page when it is ready.
+const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+Promise.race([fontsReady, new Promise((r) => setTimeout(r, 1200))]).then(() => setTimeout(doneLoading, 350));
+// The 3D scene frames the duck around the hero copy, so let it measure again once the real fonts are in.
+fontsReady.then(() => window.dispatchEvent(new Event('resize')));
 
 // Scene
 let scene = null;
@@ -22,20 +27,22 @@ function hasWebgl() {
 }
 if (!hasWebgl()) noWebgl();
 else {
-  canvas.addEventListener('sceneready', doneLoading, { once: true });
+  canvas.addEventListener('sceneready', () => canvas.classList.add('is-ready'), { once: true });
   import('./scene.js')
     .then((m) => { scene = m.createScene(canvas, { reduced, onSqueak: squeak }); scene.setProgress(progress()); scene.setOutfit(outfit); })
     .catch((err) => { console.error('Scene failed to start', err); noWebgl(); });
 }
 
-// Scroll drives the time of day: 3pm at the top, 10pm at the bottom.
+// Scroll drives the time of day: 3 PM at the top, 4 AM at the bottom.
 function progress() {
   const max = document.documentElement.scrollHeight - window.innerHeight;
   return max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
 }
-const clock = $('#clock');
+const clock = $('#clock'), nav = $('#nav');
 function onScroll() {
   const p = progress();
+  // Past the top, the nav becomes a solid bar so the page never scrolls through the logo and buttons.
+  if (nav) nav.classList.toggle('is-stuck', window.scrollY > 60);
   root.style.setProperty('--p', p.toFixed(4));
   if (scene) scene.setProgress(p);
   // A double day: the scroll runs from 3 PM, through the day party, to the club night's 4 AM close.
@@ -71,7 +78,7 @@ const soundBtn = $('#sound');
 if (soundBtn) soundBtn.addEventListener('click', () => {
   soundOn = !soundOn;
   soundBtn.setAttribute('aria-pressed', String(soundOn));
-  soundBtn.textContent = soundOn ? 'Squeaks on' : 'Squeaks off';
+  const t = $('#sound-text'); if (t) t.textContent = soundOn ? 'Squeaks on' : 'Squeaks off';
 });
 function squeak(pitch = 1) {
   if (!soundOn) return;
@@ -121,7 +128,13 @@ const form = $('#signup'), note = $('#signup-note');
 if (form) form.addEventListener('submit', (e) => {
   e.preventDefault();
   const email = $('#email').value.trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { note.textContent = 'That email looks a bit off. Try again?'; $('#email').focus(); return; }
+  const field = $('#email');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    note.textContent = email ? 'That email looks a bit off. Check it and try again.' : 'Pop your email in first.';
+    note.classList.add('is-error'); field.setAttribute('aria-invalid', 'true'); field.focus(); return;
+  }
+  note.classList.remove('is-error'); field.removeAttribute('aria-invalid');
   note.textContent = 'Quack. This is a preview, so sign-ups are not connected yet and nothing was saved.';
   form.reset();
 });
+if (form) $('#email').addEventListener('input', () => { if (note.classList.contains('is-error')) { note.textContent = ''; note.classList.remove('is-error'); $('#email').removeAttribute('aria-invalid'); } });
