@@ -233,19 +233,66 @@ function makeBall(colors, r = 0.6) {
   m.scale.setScalar(r); m.position.y = r * 0.55; m.rotation.set(0.5, 0, 0.35);
   const g = new THREE.Group(); g.add(m); return g;
 }
-function makeUnicorn() {
-  const g = new THREE.Group(); const white = vinyl(WHITE);
+function makeUnicorn(color = WHITE) {
+  const g = new THREE.Group(); const white = mat('uni' + color, () => vinyl(color));
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.42, 20, 64), white); ring.rotation.x = Math.PI / 2; ring.position.y = 0.18; g.add(ring);
   const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.1, 8, 20), white); neck.position.set(1.05, 0.95, 0); neck.rotation.z = -0.3; g.add(neck);
   g.add(blob(white, 0.5, 0.36, 0.34, 1.5, 1.72, 0));
   g.add(blob(white, 0.3, 0.24, 0.26, 1.9, 1.62, 0));
   const horn = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.62, 16), new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.25 }));
   horn.position.set(1.62, 2.26, 0); horn.rotation.z = -0.35; g.add(horn);
-  for (const s of [1, -1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 10), white); ear.position.set(1.3, 2.06, 0.2 * s); ear.rotation.x = 0.3 * s; g.add(ear); g.add(blob(eyeMat(), 0.055, 0.055, 0.055, 1.72, 1.8, 0.3 * s, true)); }
+  for (const s of [1, -1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 10), white); ear.position.set(1.3, 2.06, 0.2 * s); ear.rotation.x = 0.3 * s; g.add(ear); g.add(blob(eyeMat(color === INK ? PINK : INK), 0.055, 0.055, 0.055, 1.72, 1.8, 0.3 * s, true)); }
   RAINBOW.forEach((col, i) => {
     g.add(blob(vinyl(col), 0.17, 0.17, 0.17, 1.18 - i * 0.1, 1.95 - i * 0.24, 0, true));
     if (i < 4) g.add(blob(vinyl(col), 0.2 - i * 0.02, 0.2 - i * 0.02, 0.2 - i * 0.02, -1.5 - i * 0.16, 0.5 + i * 0.2, 0, true));
   });
+  return g;
+}
+// A pizza-slice lilo: puffy cheese wedge, fat crust, pepperoni.
+function makePizza() {
+  const g = new THREE.Group();
+  const sh = new THREE.Shape();
+  sh.moveTo(1.45, 0); sh.quadraticCurveTo(1.6, 0, 1.5, 0.12); sh.lineTo(-1.0, 1.02); sh.quadraticCurveTo(-1.2, 1.08, -1.2, 0.9);
+  sh.lineTo(-1.2, -0.9); sh.quadraticCurveTo(-1.2, -1.08, -1.0, -1.02); sh.lineTo(1.5, -0.12); sh.quadraticCurveTo(1.6, 0, 1.45, 0);
+  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.16, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 5, curveSegments: 10 }), vinyl(0xffc21f));
+  slab.rotation.x = -Math.PI / 2; slab.position.y = 0.02; g.add(slab);
+  const crust = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 2.0, 8, 18), vinyl(0xe39a4e, { roughness: 0.45 })); crust.rotation.x = Math.PI / 2; crust.position.set(-1.28, 0.2, 0); g.add(crust);
+  const pep = vinyl(0xe3262e);
+  [[0.75, 0], [0.05, 0.3], [0.0, -0.34], [-0.62, 0.56], [-0.66, -0.52], [-0.6, 0.02]].forEach(([x, z], i) => g.add(blob(pep, 0.2 - (i === 0 ? 0.04 : 0), 0.06, 0.2 - (i === 0 ? 0.04 : 0), x, 0.37, z, true)));
+  const herb = vinyl(ACID);
+  [[0.4, 0.2], [0.42, -0.18], [-0.3, 0.02], [-0.25, 0.62], [-0.3, -0.7], [1.05, 0.02]].forEach(([x, z]) => g.add(blob(herb, 0.06, 0.035, 0.06, x, 0.38, z, true)));
+  return g;
+}
+// A doughnut ring with icing and sprinkles.
+function makeDonut(icing = PINK, R = 0.9, r = 0.4) {
+  const g = new THREE.Group(); const y = r * 0.35;
+  const dough = new THREE.Mesh(new THREE.TorusGeometry(R, r, 20, 64), vinyl(0xe8ae62, { roughness: 0.45 })); dough.rotation.x = Math.PI / 2; dough.position.y = y; g.add(dough);
+  const ice = new THREE.Mesh(new THREE.TorusGeometry(R, r + 0.012, 20, 64), vinyl(icing)); ice.rotation.x = Math.PI / 2; ice.position.y = y + 0.075; g.add(ice);
+  const cols = [WHITE, icing === ACID ? PINK : ACID, 0x1e6bff, 0xffe600, INK];
+  for (let i = 0; i < 22; i++) {
+    const a = i * 2.399963, b = ((i * 37) % 11 - 5) * 0.11;
+    const sp = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.1, 4, 8), mat('sprinkle' + cols[i % 5], () => vinyl(cols[i % 5])));
+    const rr = R + Math.sin(b) * (r + 0.02);
+    sp.position.set(Math.cos(a) * rr, y + 0.075 + Math.cos(b) * (r + 0.02), Math.sin(a) * rr);
+    sp.rotation.set(Math.PI / 2 + b * 0.6, 0, i * 1.7);
+    g.add(sp);
+  }
+  return g;
+}
+// A flamingo ring: curved neck, drooping bill, little tail.
+function makeFlamingo() {
+  const g = new THREE.Group(); const pink = mat('flamingo', () => vinyl(0xff6fae));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.4, 20, 64), pink); ring.rotation.x = Math.PI / 2; ring.position.y = 0.16; g.add(ring);
+  const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0.95, 0.3, 0), new THREE.Vector3(1.3, 1.0, 0), new THREE.Vector3(1.05, 1.7, 0), new THREE.Vector3(1.2, 2.3, 0), new THREE.Vector3(1.62, 2.42, 0)]);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.19, 14), pink));
+  g.add(blob(pink, 0.3, 0.26, 0.25, 1.7, 2.4, 0));
+  const billA = blob(vinyl(WHITE), 0.2, 0.12, 0.12, 1.98, 2.28, 0, true); billA.rotation.z = -0.6; g.add(billA);
+  const billB = blob(eyeMat(INK), 0.15, 0.1, 0.105, 2.1, 2.1, 0, true); billB.rotation.z = -1.1; g.add(billB);
+  for (const s of [1, -1]) {
+    g.add(blob(eyeMat(INK), 0.045, 0.045, 0.045, 1.78, 2.48, 0.22 * s, true));
+    const wing = blob(pink, 0.62, 0.3, 0.2, -0.15, 0.62, 1.0 * s); wing.rotation.set(0.3 * s, 0, 0.35); g.add(wing);
+  }
+  const tail = blob(pink, 0.4, 0.26, 0.34, -1.25, 0.62, 0); tail.rotation.z = -0.6; g.add(tail);
   return g;
 }
 function makeLilo(color) {
@@ -362,6 +409,13 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
   addFloater(makeBall(['#FF2E93', '#ffffff', '#C6FF00', '#ffffff', '#0A0A0A', '#ffffff']), { x: 1.9, z: -2.9, spin: 0.5, orbit: 0.06, poke: true });
   addFloater(makeBall(['#C6FF00', '#FF2E93', '#C6FF00', '#FF2E93', '#C6FF00', '#FF2E93'], 0.45), { x: -1.9, z: 3.5, spin: -0.6, orbit: -0.05, poke: true });
   const uni = makeUnicorn(); uni.scale.setScalar(1.15); addFloater(uni, { x: 5.6, z: -6.4, rot: 2.5, orbit: 0.018, tilt: 0.5, poke: true });
+  // More floaties: pizza slices, doughnuts, a flamingo and a second unicorn.
+  addFloater(makePizza(), { x: 1.0, z: 3.7, rot: 2.0, orbit: 0.03, spin: 0.05, poke: true });
+  const pizza2 = makePizza(); pizza2.scale.setScalar(0.8); addFloater(pizza2, { x: -8.8, z: -1.9, rot: 0.3, orbit: -0.02, spin: -0.04, poke: true });
+  addFloater(makeDonut(ACID), { x: 3.5, z: -1.4, spin: 0.1, orbit: 0.025, poke: true });
+  addFloater(makeDonut(PINK, 0.7, 0.32), { x: -5.2, z: 5.6, spin: -0.14, orbit: -0.03, poke: true });
+  addFloater(makeFlamingo(), { x: -2.4, z: -5.8, rot: 0.2, orbit: 0.02, tilt: 0.5, poke: true });
+  const uni2 = makeUnicorn(INK); uni2.scale.setScalar(0.9); addFloater(uni2, { x: -10.2, z: 5.2, rot: -0.4, orbit: 0.012, tilt: 0.5, poke: true });
   addFloater(makeLilo(ACID), { x: -6.2, z: 3.4, rot: 0.5, orbit: -0.02, spin: 0.03 });
   addFloater(makeLilo(PINK), { x: 8.4, z: 5.6, rot: -0.8, orbit: 0.015, spin: -0.02 });
 

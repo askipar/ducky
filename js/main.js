@@ -38,9 +38,10 @@ function onScroll() {
   const p = progress();
   root.style.setProperty('--p', p.toFixed(4));
   if (scene) scene.setProgress(p);
-  const mins = Math.round((15 * 60 + p * 7 * 60) / 5) * 5;
-  const h = Math.floor(mins / 60), m = mins % 60;
-  if (clock) clock.textContent = `${h - 12}:${String(m).padStart(2, '0')} PM`;
+  // A double day: the scroll runs from 3 PM, through the day party, to the club night's 4 AM close.
+  const mins = Math.round((15 * 60 + p * 13 * 60) / 5) * 5;
+  const h = Math.floor(mins / 60) % 24, m = mins % 60;
+  if (clock) clock.textContent = `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 let ticking = false;
 window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; onScroll(); }); } }, { passive: true });
