@@ -56,25 +56,32 @@ function blob(material, sx, sy, sz, x, y, z, lo) {
   return m;
 }
 
-// A rubber duck from blobs. Faces +x, sits with its waterline near y = 0.
+// Shared by the duck and its outfits, so they cannot drift apart.
+const HEAD_R = 0.82;
+const eyeDir = (s) => new THREE.Vector3(0.86, 0.22, 0.46 * s).normalize();
+
+// A classic bath duck from blobs: plump body, big round head, front-facing oval eyes,
+// wide smiling beak, wing bumps and a perky tail. Faces +x, waterline near y = 0.
 function makeDuck(color, { hero = false } = {}) {
   const g = new THREE.Group();
   const body = mat('duck' + color, () => vinyl(color));
   const beak = mat('beak' + color, () => vinyl(color === ACID ? PINK : ACID, { roughness: 0.35 }));
   const eye = eyeMat(color === INK ? PINK : INK);
   const lo = !hero;
-  g.add(blob(body, 1.32, 0.9, 1.06, 0, 0.56, 0, lo));
-  const tail = blob(body, 0.62, 0.36, 0.5, -1.08, 1.06, 0, lo); tail.rotation.z = -0.75; g.add(tail);
-  const tailTip = blob(body, 0.3, 0.2, 0.26, -1.42, 1.38, 0, lo); tailTip.rotation.z = -0.9; g.add(tailTip);
-  for (const s of [1, -1]) { const w = blob(body, 0.72, 0.42, 0.22, -0.12, 0.78, 0.95 * s, lo); w.rotation.set(0.12 * s, 0.1 * s, -0.22); g.add(w); }
-  const head = new THREE.Group(); head.position.set(0.74, 1.52, 0); g.add(head);
-  head.add(blob(body, 0.68, 0.68, 0.68, 0, 0, 0, lo));
-  head.add(blob(beak, 0.42, 0.12, 0.36, 0.66, -0.08, 0, lo));
-  head.add(blob(beak, 0.32, 0.09, 0.3, 0.6, -0.21, 0, lo));
+  g.add(blob(body, 1.25, 0.95, 1.18, 0, 0.6, 0, lo));
+  g.add(blob(body, 0.8, 0.72, 0.98, 0.42, 0.62, 0, lo));
+  const tail = blob(body, 0.42, 0.3, 0.4, -1.12, 1.0, 0, lo); tail.rotation.z = -0.9; g.add(tail);
+  const tailTip = blob(body, 0.2, 0.15, 0.2, -1.36, 1.26, 0, lo); tailTip.rotation.z = -1.0; g.add(tailTip);
+  for (const s of [1, -1]) { const w = blob(body, 0.62, 0.46, 0.26, -0.2, 0.92, 1.02 * s, lo); w.rotation.set(0.2 * s, 0.12 * s, -0.42); g.add(w); }
+  const head = new THREE.Group(); head.position.set(0.62, 1.62, 0); g.add(head);
+  head.add(blob(body, HEAD_R, HEAD_R, HEAD_R, 0, 0, 0, lo));
+  const lipA = blob(beak, 0.36, 0.13, 0.5, 0.84, -0.12, 0, lo); lipA.rotation.z = 0.14; head.add(lipA);
+  const lipB = blob(beak, 0.28, 0.1, 0.4, 0.8, -0.27, 0, lo); lipB.rotation.z = 0.05; head.add(lipB);
   for (const s of [1, -1]) {
-    const d = new THREE.Vector3(0.62, 0.26, 0.74 * s).normalize();
-    const e = blob(eye, 0.105, 0.105, 0.105, d.x * 0.63, d.y * 0.63, d.z * 0.63, true); head.add(e);
-    if (hero) head.add(blob(mat('glint', () => new THREE.MeshBasicMaterial({ color: WHITE })), 0.03, 0.03, 0.03, d.x * 0.71 + 0.02, d.y * 0.71 + 0.05, d.z * 0.71, true));
+    const d = eyeDir(s);
+    const e = blob(eye, 0.1, 0.135, 0.07, d.x * HEAD_R * 0.95, d.y * HEAD_R * 0.95, d.z * HEAD_R * 0.95, true);
+    e.lookAt(d.clone().multiplyScalar(4)); head.add(e);
+    if (hero) head.add(blob(mat('glint', () => new THREE.MeshBasicMaterial({ color: WHITE })), 0.03, 0.03, 0.03, d.x * HEAD_R * 1.04 + 0.01, d.y * HEAD_R * 1.04 + 0.06, d.z * HEAD_R * 1.04, true));
   }
   g.userData.head = head;
   return g;
@@ -85,21 +92,21 @@ function makeOutfits(head) {
   const outfits = {};
   const black = new THREE.MeshPhysicalMaterial({ color: INK, roughness: 0.08, clearcoat: 1 });
   const shades = new THREE.Group();
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.672, 0.035, 8, 48, Math.PI * 1.25), black);
-  band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = 0.17; shades.add(band);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(HEAD_R * 0.99, 0.04, 8, 48, Math.PI * 1.25), black);
+  band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = HEAD_R * 0.22; shades.add(band);
   for (const s of [1, -1]) {
-    const d = new THREE.Vector3(0.66, 0.24, 0.7 * s).normalize();
-    const lens = new THREE.Mesh(sphere(), black); lens.scale.set(0.25, 0.19, 0.06);
-    lens.position.copy(d).multiplyScalar(0.68); lens.lookAt(d.clone().multiplyScalar(3)); shades.add(lens);
+    const d = eyeDir(s);
+    const lens = new THREE.Mesh(sphere(), black); lens.scale.set(0.27, 0.21, 0.06);
+    lens.position.copy(d).multiplyScalar(HEAD_R); lens.lookAt(d.clone().multiplyScalar(3)); shades.add(lens);
   }
-  const bridge = new THREE.Mesh(sphere(), black); bridge.scale.set(0.05, 0.05, 0.3); bridge.position.set(0.66, 0.2, 0); shades.add(bridge);
+  const bridge = new THREE.Mesh(sphere(), black); bridge.scale.set(0.05, 0.05, 0.3); bridge.position.set(HEAD_R * 0.97, HEAD_R * 0.22, 0); shades.add(bridge);
   outfits.shades = shades;
 
   const hat = new THREE.Group();
   const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 32), vinyl(ACID)); cone.position.y = 0.42; hat.add(cone);
   hat.add(blob(vinyl(WHITE), 0.1, 0.1, 0.1, 0, 0.88, 0));
   const brim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 10, 32), vinyl(PINK)); brim.rotation.x = Math.PI / 2; brim.position.y = 0.02; hat.add(brim);
-  hat.position.set(-0.06, 0.6, 0); hat.rotation.z = 0.16;
+  hat.position.set(-0.06, HEAD_R * 0.9, 0); hat.rotation.z = 0.16;
   outfits.hat = hat;
 
   const crown = new THREE.Group();
@@ -110,7 +117,7 @@ function makeOutfits(head) {
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 12), gold); spike.position.set(Math.cos(a) * 0.38, 0.34, Math.sin(a) * 0.38); crown.add(spike);
     crown.add(blob(vinyl(i % 2 ? PINK : ACID), 0.055, 0.055, 0.055, Math.cos(a) * 0.38, 0.52, Math.sin(a) * 0.38, true));
   }
-  crown.position.set(-0.04, 0.56, 0); crown.rotation.z = 0.12;
+  crown.position.set(-0.04, HEAD_R * 0.84, 0); crown.rotation.z = 0.12;
   outfits.crown = crown;
 
   for (const k in outfits) { outfits[k].scale.setScalar(0.001); outfits[k].visible = false; head.add(outfits[k]); }
