@@ -470,7 +470,9 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     v2.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(v2, camera);
     const hits = ray.intersectObjects(floaters.filter((f) => f.poke).map((f) => f.obj), true);
-    if (hits.length) { const f = hits[0].object.userData.floater; hop(f, f.hero ? 3.4 : 4.6); ripple(f.obj.position.x, f.obj.position.z, f.hero ? 2.6 : 1.2); onSqueak(f.hero ? 1 : 1.5 + Math.random() * 0.6); return 'duck'; }
+    // Outfits join the duck after it is tagged, so walk up to the floater that owns whatever was hit.
+    let hitObj = hits.length ? hits[0].object : null; while (hitObj && !hitObj.userData.floater) hitObj = hitObj.parent;
+    if (hitObj) { const f = hitObj.userData.floater; hop(f, f.hero ? 3.4 : 4.6); ripple(f.obj.position.x, f.obj.position.z, f.hero ? 2.6 : 1.2); onSqueak(f.hero ? 1 : 1.5 + Math.random() * 0.6); return 'duck'; }
     const d = ray.ray.direction, o = ray.ray.origin;
     if (d.y < -0.02) { const t = -o.y / d.y; if (t < 46) { const x = o.x + d.x * t, z = o.z + d.z * t; ripple(x, z, 1.4); drop(x, z); return 'water'; } }
     return null;

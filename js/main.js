@@ -8,28 +8,55 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const tpl = $('#duck-tpl');
 for (const slot of $$('.duck')) if (!slot.firstElementChild) slot.appendChild(tpl.content.cloneNode(true));
 
-// Loader
+// Loader: the pool fills as real things arrive (fonts, the 3D code, the first 3D frame). It stays for at
+// least a beat so the animation reads, never longer than MAX, and a tap or a key skips it.
 const loader = $('#loader');
-const doneLoading = () => loader && loader.classList.add('is-done');
-// The words are ready long before the 3D pool is, so the loader only waits for the fonts (1.2 s at most).
-// The pool fades in behind the page when it is ready.
+const pctEl = $('#loader-pct');
+const LOAD_MIN = reduced ? 300 : 1500, LOAD_MAX = 4500, loadStart = performance.now();
+let loadGoal = 0.12, loadShown = 0, loadOver = false;
+const loadTo = (v) => { loadGoal = Math.max(loadGoal, v); };
+function finishLoading() {
+  if (loadOver || !loader) return;
+  loadOver = true;
+  loader.style.setProperty('--fill', '1'); if (pctEl) pctEl.textContent = '100';
+  loader.classList.add('is-full');
+  setTimeout(() => loader.classList.add('is-done'), reduced ? 0 : 480);
+  setTimeout(() => { loader.hidden = true; }, reduced ? 50 : 1400);
+}
+function tickLoading(now) {
+  if (loadOver) return;
+  const t = now - loadStart;
+  // Creep forward on its own so it never looks stuck; cap by the minimum time so it never jumps to the end.
+  const want = Math.min(Math.max(loadGoal, Math.min(0.9, (t / LOAD_MAX) * 0.9)), t / LOAD_MIN);
+  loadShown = want - loadShown < 0.004 ? want : loadShown + (want - loadShown) * 0.14;
+  loader.style.setProperty('--fill', loadShown.toFixed(3));
+  if (pctEl) pctEl.textContent = String(Math.round(loadShown * 100));
+  if (loadShown >= 0.996 || t > LOAD_MAX) return finishLoading();
+  requestAnimationFrame(tickLoading);
+}
+if (loader) {
+  requestAnimationFrame(tickLoading);
+  setTimeout(finishLoading, LOAD_MAX + 600); // backstop for a tab that is not painting
+  loader.addEventListener('click', finishLoading);
+  window.addEventListener('keydown', finishLoading, { once: true });
+}
 const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-Promise.race([fontsReady, new Promise((r) => setTimeout(r, 1200))]).then(() => setTimeout(doneLoading, 350));
+fontsReady.then(() => loadTo(0.45));
 // The 3D scene frames the duck around the hero copy, so let it measure again once the real fonts are in.
 fontsReady.then(() => window.dispatchEvent(new Event('resize')));
 
 // Scene
 let scene = null;
 const canvas = $('#scene');
-function noWebgl() { root.classList.add('no-webgl'); document.body.classList.add('no-webgl'); doneLoading(); }
+function noWebgl() { root.classList.add('no-webgl'); document.body.classList.add('no-webgl'); loadTo(1); }
 function hasWebgl() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
 }
 if (!hasWebgl()) noWebgl();
 else {
-  canvas.addEventListener('sceneready', () => canvas.classList.add('is-ready'), { once: true });
+  canvas.addEventListener('sceneready', () => { canvas.classList.add('is-ready'); loadTo(1); }, { once: true });
   import('./scene.js')
-    .then((m) => { scene = m.createScene(canvas, { reduced, onSqueak: squeak }); scene.setProgress(progress()); scene.setOutfit(outfit); })
+    .then((m) => { loadTo(0.8); scene = m.createScene(canvas, { reduced, onSqueak: squeak }); scene.setProgress(progress()); scene.setOutfit(outfit); })
     .catch((err) => { console.error('Scene failed to start', err); noWebgl(); });
 }
 
@@ -100,7 +127,7 @@ function squeak(pitch = 1) {
 // Poke: a click on empty space goes through to the pool.
 const hint = $('#hint');
 document.addEventListener('click', (e) => {
-  if (!scene || e.target.closest('a, button, input, label, form, .panel, .card, .edition, .nav, .clock, .label')) return;
+  if (!scene || e.target.closest('a, button, input, label, form, .panel, .card, .edition, .nav, .clock, .label, .loader')) return;
   const hit = scene.poke(e.clientX, e.clientY);
   if (hit && hint) hint.textContent = hit === 'duck' ? 'Quack. Now try the water.' : 'Splash. Type "quack" for more.';
 });

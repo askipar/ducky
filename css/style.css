@@ -38,12 +38,42 @@ button, input { font: inherit; color: inherit; }
 .no-webgl body, body.no-webgl { background: linear-gradient(#1fb4ff, #d9f8ff 38%, #2fe0f5 38%, #079fd8); background-attachment: fixed; }
 .page { position: relative; z-index: 1; }
 
-/* Loader */
-/* The animation is a failsafe: if the script never runs, the loader still lifts after five seconds. */
-.loader { position: fixed; inset: 0; z-index: 80; background: var(--pink); display: grid; place-items: center; transition: transform .7s cubic-bezier(.7, 0, .2, 1); animation: lift .7s 5s forwards; }
-@keyframes lift { to { transform: translateY(-101%); } }
-.loader.is-done { transform: translateY(-101%); }
-.loader p { font-family: var(--display); font-weight: 400; font-synthesis: none; font-size: clamp(20px, 4vw, 44px); }
+/* Loader: the pool fills while the page loads (--fill, 0 to 1, set by main.js), a duck drops in and floats,
+   then the water takes the whole screen and the lot lifts away with a wavy edge. */
+/* The lift animation is a failsafe: if the script never runs, the loader still leaves after seven seconds. */
+.loader { --fill: .1; position: fixed; inset: 0; z-index: 80; background: var(--ink); cursor: pointer; transition: transform .8s cubic-bezier(.7, 0, .2, 1), visibility 0s .8s; animation: lift .8s 7s forwards; }
+.loader[hidden] { display: none; }
+@keyframes lift { to { transform: translateY(-120%); visibility: hidden; } }
+.loader.is-done { transform: translateY(-120%); visibility: hidden; }
+.loader__stage { position: absolute; inset: 0; overflow: hidden; }
+.loader__text { position: absolute; left: 0; right: 0; top: 11vh; text-align: center; }
+.loader__pct { display: block; font-family: var(--display); font-weight: 400; font-synthesis: none; font-size: min(17vw, 15vh); line-height: 1; color: var(--acid); }
+.loader__label { display: inline-block; margin-top: 16px; font-weight: 700; font-size: clamp(13px, 1.8vh, 17px); letter-spacing: .16em; text-transform: uppercase; color: var(--white); }
+.loader__water { position: absolute; inset: 0; background: var(--acid); box-shadow: 0 40vh 0 var(--acid); transform: translateY(calc(93% - var(--fill) * 33%)); will-change: transform; }
+.loader.is-full .loader__water { transform: translateY(0); transition: transform .5s cubic-bezier(.6, 0, .3, 1); }
+.loader__wave, .loader__edge { position: absolute; left: 0; width: 200%; max-width: none; height: clamp(16px, 3.4vh, 32px); fill: var(--acid); animation: wave 2.4s linear infinite; }
+.loader__wave { bottom: calc(100% - 1px); }
+.loader__edge { top: calc(100% - 1px); }
+@keyframes wave { to { transform: translateX(-50%); } }
+.loader__duck { --w: min(40vw, 27vh); position: absolute; left: 50%; bottom: calc(100% - 3px); width: var(--w); margin-left: calc(var(--w) / -2); animation: drop .85s .12s cubic-bezier(.3, 1.4, .5, 1) both; }
+.loader__duck svg { display: block; width: 100%; overflow: visible; transform-origin: 50% 92%; animation: bob 1.7s ease-in-out infinite alternate; }
+.loader__duck .d { fill: var(--pink); }
+.loader__duck .e { fill: var(--ink); transform-box: fill-box; transform-origin: center; animation: blink 2.8s 1.6s infinite; }
+@keyframes drop { from { transform: translateY(-110vh); } }
+@keyframes bob { from { transform: rotate(-5deg) translateY(3%); } to { transform: rotate(4deg) translateY(-2%); } }
+@keyframes blink { 0%, 91%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+.loader__splash i { position: absolute; left: 50%; bottom: 0; width: calc(var(--w) * .07); aspect-ratio: 1; border-radius: 50%; background: var(--acid); opacity: 0; animation: splash .75s .62s cubic-bezier(.2, .7, .4, 1) both; }
+.loader__splash i:nth-child(1) { --x: -2.6; --y: -1.5; }
+.loader__splash i:nth-child(2) { --x: -1.5; --y: -2.6; }
+.loader__splash i:nth-child(3) { --x: -.5; --y: -3.3; animation-delay: .66s; }
+.loader__splash i:nth-child(4) { --x: .7; --y: -3; animation-delay: .66s; }
+.loader__splash i:nth-child(5) { --x: 1.7; --y: -2.3; }
+.loader__splash i:nth-child(6) { --x: 2.8; --y: -1.2; animation-delay: .7s; }
+@keyframes splash {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  55% { opacity: 1; transform: translate(calc(var(--x) * var(--w) * .16), calc(var(--y) * var(--w) * .2)) scale(1); }
+  100% { opacity: 0; transform: translate(calc(var(--x) * var(--w) * .22), calc(var(--y) * var(--w) * .04)) scale(.4); }
+}
 
 /* Progress bar */
 .bar { position: fixed; left: 0; top: 0; height: 5px; width: 100%; z-index: 50; background: linear-gradient(90deg, var(--pink), var(--acid)); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); }
@@ -230,6 +260,9 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; scro
   html { scroll-behavior: auto; }
   .marquee > span, .badge svg, .door::before { animation: none; }
   #scene, .nav, .logo--nav { transition: none; }
+  .loader, .loader.is-full .loader__water { transition: none; }
+  .loader__wave, .loader__edge, .loader__duck, .loader__duck svg, .loader__duck .e { animation: none; }
+  .loader__splash { display: none; }
   .rv { opacity: 1; translate: 0 0; transition: none; }
   .h2, .btn, .card { transition: none; }
 }

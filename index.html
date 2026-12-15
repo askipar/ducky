@@ -31,7 +31,21 @@
 <body>
 <a class="skip" href="#party">Skip to the party</a>
 <div class="bar" aria-hidden="true"></div>
-<div class="loader" id="loader" aria-hidden="true"><p>Filling the pool…</p></div>
+<!-- Landing animation: the pool fills while the page loads, a duck drops in, then the water takes the screen and lifts away. -->
+<div class="loader" id="loader" role="status">
+  <span class="sr">Loading Duckies</span>
+  <div class="loader__stage" aria-hidden="true">
+    <p class="loader__text"><span class="loader__pct"><span id="loader-pct">0</span>%</span><span class="loader__label">Filling the pool</span></p>
+    <div class="loader__water">
+      <div class="loader__duck">
+        <svg viewBox="52 36 364 302" focusable="false"><path class="d" d="M70 215 C48 175 56 138 82 122 C96 160 124 178 172 178 L282 178 C334 178 364 210 360 252 C355 304 304 334 222 334 C132 334 82 304 70 252 Z"/><circle class="d" cx="272" cy="118" r="78"/><path class="d" d="M336 108 L408 124 L336 150 Z"/><circle class="e" cx="292" cy="104" r="15"/></svg>
+        <span class="loader__splash"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <svg class="loader__wave" viewBox="0 0 2400 40" preserveAspectRatio="none" focusable="false"><path d="M0 20 q75 -20 150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 t150 0 V40 H0 Z"/></svg>
+    </div>
+  </div>
+  <svg class="loader__edge" viewBox="0 0 2400 40" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 0 H2400 V20 q-75 20 -150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 t-150 0 Z"/></svg>
+</div>
 <canvas id="scene" aria-hidden="true"></canvas>
 
 <!-- The duck. main.js copies this into every empty .duck slot. -->
