@@ -47,6 +47,7 @@ fontsReady.then(() => window.dispatchEvent(new Event('resize')));
 
 // Scene
 let scene = null;
+let stageOn = false; // true while the dress-up stage is on screen: the camera moves in on the duck
 const canvas = $('#scene');
 function noWebgl() { root.classList.add('no-webgl'); document.body.classList.add('no-webgl'); loadTo(1); }
 function hasWebgl() {
@@ -56,7 +57,7 @@ if (!hasWebgl()) noWebgl();
 else {
   canvas.addEventListener('sceneready', () => { canvas.classList.add('is-ready'); loadTo(1); }, { once: true });
   import('./scene.js')
-    .then((m) => { loadTo(0.8); scene = m.createScene(canvas, { reduced, onSqueak: squeak }); scene.setProgress(progress()); scene.setOutfit(outfit); })
+    .then((m) => { loadTo(0.8); scene = m.createScene(canvas, { reduced, onSqueak: squeak }); scene.setProgress(progress()); scene.setOutfit(outfit); scene.setFocus(stageOn); })
     .catch((err) => { console.error('Scene failed to start', err); noWebgl(); });
 }
 
@@ -165,3 +166,9 @@ if (form) form.addEventListener('submit', (e) => {
   form.reset();
 });
 if (form) $('#email').addEventListener('input', () => { if (note.classList.contains('is-error')) { note.textContent = ''; note.classList.remove('is-error'); $('#email').removeAttribute('aria-invalid'); } });
+
+// The dress-up stage: an open stretch under the outfit buttons where the duck shows off what it is wearing.
+const stage = $('.dress-stage');
+if (stage && 'IntersectionObserver' in window) {
+  new IntersectionObserver(([e]) => { stageOn = e.isIntersecting; if (scene) scene.setFocus(stageOn); }, { threshold: 0.35 }).observe(stage);
+}

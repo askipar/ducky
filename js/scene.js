@@ -1,6 +1,7 @@
 // DUCKIES pool scene. One fixed canvas behind the page.
 // The scroll position drives the time of day: 3pm sun at the top, 10pm disco at the bottom.
 import * as THREE from '../vendor/three.module.js';
+import { DUCK_P, DUCK_N, DUCK_UV, DUCK_I } from './duck-model.js';
 
 const PINK = 0xff2e93, ACID = 0xc6ff00, INK = 0x0a0a0a, WHITE = 0xffffff, GOLD = 0xffc93c;
 const RAINBOW = [0xff1f3d, 0xff8a00, 0xffe600, 0x1fd655, 0x1e6bff, 0x9b2bff];
@@ -59,132 +60,138 @@ function blob(material, sx, sy, sz, x, y, z, lo) {
 // Shared by the duck and its outfits, so they cannot drift apart.
 const HEAD_R = 0.82;
 const HEAD_AT = [0.6, 1.6, 0];
-const eyeDir = (s) => new THREE.Vector3(0.86, 0.22, 0.46 * s).normalize();
+const eyeDir = (s) => new THREE.Vector3(0.79, 0.31, 0.52 * s).normalize(); // where the model's painted eyes sit
+const BODY_AT = [-0.05, 0.1, 0]; // middle of the body, in the model's own space
+const WATER_Y = -0.36;           // where the water line crosses the model, in its own space
 
-// ---- Sculpting: the duck is one continuous skin, not a pile of balls ----
-// Shapes are described as distance fields, melted together with a soft
-// union, then skinned with a small surface-nets mesher.
-const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
-function ell(x, y, z, rx, ry, rz) {
-  const k0 = Math.hypot(x / rx, y / ry, z / rz);
-  const k1 = Math.hypot(x / (rx * rx), y / (ry * ry), z / (rz * rz));
-  return k1 < 1e-6 ? -Math.min(rx, ry, rz) : (k0 * (k0 - 1)) / k1;
-}
-// A capsule whose radius tapers from r1 at a to r2 at b.
-function taper(x, y, z, ax, ay, az, bx, by, bz, r1, r2) {
-  const px = x - ax, py = y - ay, pz = z - az, dx = bx - ax, dy = by - ay, dz = bz - az;
-  const h = clamp01((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz));
-  return Math.hypot(px - dx * h, py - dy * h, pz - dz * h) - lerp(r1, r2, h);
-}
-const rotZ = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return [x * c + y * s, -x * s + y * c]; };
-
-function duckBodyField(x, y, z) {
-  const az = Math.abs(z);
-  // Plump hull with a fuller chest, a little flatter underneath.
-  let d = ell(x + 0.05, y - 0.62, z, 1.3, 0.9, 1.12);
-  d = smin(d, ell(x - 0.5, y - 0.68, z, 0.8, 0.8, 0.96), 0.35);
-  // The back runs up into one broad, swept-up tail with a soft point.
-  d = smin(d, taper(x, y, z * 0.62, -0.66, 0.92, 0, -1.5, 1.66, 0, 0.56, 0.11), 0.45);
-  // Folded wings, low relief on the sides with a soft crease.
-  const [wx, wy] = rotZ(x + 0.16, y - 0.94, -0.36);
-  d = smin(d, ell(wx, wy, az - 0.86, 0.7, 0.4, 0.27), 0.06);
-  // Big round head on a short neck.
-  d = smin(d, ell(x - HEAD_AT[0], y - HEAD_AT[1], z, HEAD_R, HEAD_R, HEAD_R), 0.16);
-  // Cheeks.
-  d = smin(d, ell(x - HEAD_AT[0] - 0.3, y - HEAD_AT[1] + 0.22, az - 0.36, 0.42, 0.36, 0.4), 0.2);
-  return d;
-}
-// In head space: a broad flat bill with a curled tip and a smile line.
-function duckBillField(x, y, z) {
-  const [ux, uy] = rotZ(x - 0.86, y + 0.1, 0.16);
-  let up = ell(ux, uy, z, 0.43, 0.16, 0.52);
-  up = smin(up, ell(x - 1.16, y + 0.0, z, 0.14, 0.09, 0.4), 0.12);
-  up = smin(up, ell(x - 0.62, y - 0.02, z, 0.24, 0.18, 0.34), 0.12);
-  const [lx, ly] = rotZ(x - 0.78, y + 0.27, 0.06);
-  const low = ell(lx, ly, z, 0.27, 0.085, 0.36);
-  return smin(up, low, 0.035);
-}
-
-function skin(field, min, max, cell) {
-  const nx = Math.ceil((max[0] - min[0]) / cell) + 1, ny = Math.ceil((max[1] - min[1]) / cell) + 1, nz = Math.ceil((max[2] - min[2]) / cell) + 1;
-  const vals = new Float32Array(nx * ny * nz);
-  const at = (i, j, k) => i + nx * (j + ny * k);
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) vals[at(i, j, k)] = field(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
-  const cells = new Int32Array(nx * ny * nz).fill(-1);
-  const pos = [];
-  const C = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
-  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const v = new Float32Array(8);
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-    let inside = 0;
-    for (let c = 0; c < 8; c++) { v[c] = vals[at(i + C[c][0], j + C[c][1], k + C[c][2])]; if (v[c] < 0) inside++; }
-    if (inside === 0 || inside === 8) continue;
-    let sx = 0, sy = 0, sz = 0, n = 0;
-    for (const [a, b] of E) {
-      if ((v[a] < 0) === (v[b] < 0)) continue;
-      const t = v[a] / (v[a] - v[b]);
-      sx += C[a][0] + (C[b][0] - C[a][0]) * t; sy += C[a][1] + (C[b][1] - C[a][1]) * t; sz += C[a][2] + (C[b][2] - C[a][2]) * t; n++;
-    }
-    cells[at(i, j, k)] = pos.length / 3;
-    pos.push(min[0] + (i + sx / n) * cell, min[1] + (j + sy / n) * cell, min[2] + (k + sz / n) * cell);
-  }
-  // Slide each point onto the true surface and take its normal from the field.
-  const nor = new Float32Array(pos.length), e = cell * 0.25;
-  for (let p = 0; p < pos.length; p += 3) {
-    for (let pass = 0; pass < 2; pass++) {
-      const x = pos[p], y = pos[p + 1], z = pos[p + 2];
-      let gx = field(x + e, y, z) - field(x - e, y, z), gy = field(x, y + e, z) - field(x, y - e, z), gz = field(x, y, z + e) - field(x, y, z - e);
-      const l = Math.hypot(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l;
-      const d = field(x, y, z);
-      pos[p] -= gx * d; pos[p + 1] -= gy * d; pos[p + 2] -= gz * d;
-      nor[p] = gx; nor[p + 1] = gy; nor[p + 2] = gz;
-    }
-  }
-  const idx = [];
-  const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d); };
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-    const s = vals[at(i, j, k)] < 0;
-    if (s !== (vals[at(i + 1, j, k)] < 0)) quad(cells[at(i, j - 1, k - 1)], cells[at(i, j, k - 1)], cells[at(i, j, k)], cells[at(i, j - 1, k)], !s);
-    if (s !== (vals[at(i, j + 1, k)] < 0)) quad(cells[at(i - 1, j, k - 1)], cells[at(i - 1, j, k)], cells[at(i, j, k)], cells[at(i, j, k - 1)], !s);
-    if (s !== (vals[at(i, j, k + 1)] < 0)) quad(cells[at(i - 1, j - 1, k)], cells[at(i, j - 1, k)], cells[at(i, j, k)], cells[at(i - 1, j, k)], !s);
-  }
+// ---- The duck ----
+// The mesh is a real model (see duck-model.js for the source and licence). It arrives already turned to
+// face +x with its head on HEAD_AT. A mask image says where the bill, the eyes and the eye glints are,
+// so one mesh can be any colour: the shader paints body, bill and eyes from that mask.
+const DUCK_LIFT = 0.36; // the model's base sits below the old duck's, so raise it to float at the same line
+const duckGeo = () => geom('duck', () => {
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setIndex(idx);
+  const scaled = (src, by) => { const out = new Float32Array(src.length); for (let i = 0; i < src.length; i++) out[i] = src[i] / by; return out; };
+  g.setAttribute('position', new THREE.BufferAttribute(scaled(DUCK_P, 1000), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(scaled(DUCK_N, 127), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(scaled(DUCK_UV, 4095), 2));
+  g.setIndex(new THREE.BufferAttribute(DUCK_I, 1));
   return g;
-}
-const duckBodyGeo = (lo) => geom('duckBody' + lo, () => skin(duckBodyField, [-1.9, -0.45, -1.3], [1.75, 2.6, 1.3], lo ? 0.085 : 0.04));
-const duckBillGeo = (lo) => geom('duckBill' + lo, () => skin(duckBillField, [0.3, -0.5, -0.6], [1.4, 0.3, 0.6], lo ? 0.05 : 0.022));
-
-// A classic bath duck: one plump skin with a swept-up tail, a big round
-// head, a broad bill and eyes that look forward.
-// The duck faces +x.
-function makeDuck(color, { hero = false } = {}) {
-  const g = new THREE.Group();
-  const body = mat('duck' + color, () => vinyl(color));
-  const beak = mat('beak' + color, () => vinyl(color === ACID ? PINK : ACID, { roughness: 0.35 }));
-  const eye = eyeMat(color === INK ? PINK : INK);
-  const lo = !hero;
-  g.add(new THREE.Mesh(duckBodyGeo(lo), body));
-  const head = new THREE.Group(); head.position.set(HEAD_AT[0], HEAD_AT[1], HEAD_AT[2]); g.add(head);
-  head.add(new THREE.Mesh(duckBillGeo(lo), beak));
-  for (const s of [1, -1]) {
-    const d = eyeDir(s);
-    const e = blob(eye, 0.115, 0.155, 0.07, d.x * HEAD_R * 0.95, d.y * HEAD_R * 0.95, d.z * HEAD_R * 0.95, true);
-    e.lookAt(d.clone().multiplyScalar(4)); head.add(e);
-    if (hero) head.add(blob(mat('glint', () => new THREE.MeshBasicMaterial({ color: WHITE })), 0.03, 0.03, 0.03, d.x * HEAD_R * 1.04 + 0.01, d.y * HEAD_R * 1.04 + 0.06, d.z * HEAD_R * 1.04, true));
+});
+let duckMask = null;
+function duckMaskTex() {
+  if (!duckMask) {
+    duckMask = new THREE.TextureLoader().load(new URL('../models/duck-mask.png', import.meta.url).href);
+    duckMask.flipY = false; duckMask.colorSpace = THREE.NoColorSpace; duckMask.anisotropy = 4;
   }
-  g.userData.head = head;
+  return duckMask;
+}
+function paintDuck(shader) {
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uBill;\nuniform vec3 uEye;')
+    .replace('#include <map_fragment>', [
+      'vec4 duckMask = texture2D( map, vMapUv );',
+      'diffuseColor.rgb = mix( mix( diffuseColor.rgb, uBill, duckMask.r ), uEye, duckMask.g );',
+      'diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 1.0 ), duckMask.b );',
+    ].join('\n'));
+}
+const duckMat = (color) => mat('duck' + color, () => {
+  const m = vinyl(color, { map: duckMaskTex() });
+  const bill = new THREE.Color(color === ACID ? PINK : ACID), eye = new THREE.Color(color === INK ? PINK : INK);
+  m.onBeforeCompile = (shader) => { shader.uniforms.uBill = { value: bill }; shader.uniforms.uEye = { value: eye }; paintDuck(shader); };
+  return m;
+});
+
+// A classic bath duck. It faces +x.
+function makeDuck(color) {
+  const g = new THREE.Group();
+  const lift = new THREE.Group(); lift.position.y = DUCK_LIFT; g.add(lift);
+  const mesh = new THREE.Mesh(duckGeo(), duckMat(color)); lift.add(mesh);
+  const head = new THREE.Group(); head.position.set(HEAD_AT[0], HEAD_AT[1], HEAD_AT[2]); lift.add(head);
+  g.userData.head = head; g.userData.mesh = mesh;
   return g;
 }
 
+// ---- Fitting outfits to the model ----
+// Anything worn on the body is laid on the mesh itself: a ray from outside finds the skin, so straps and
+// rings follow whatever duck model is loaded. Points are in the model's own space.
+const _ray = new THREE.Ray(), _ta = new THREE.Vector3(), _tb = new THREE.Vector3(), _tc = new THREE.Vector3(), _hit = new THREE.Vector3();
+function skinAt(dir, from = BODY_AT, far = 6) {
+  const P = duckGeo().attributes.position, I = duckGeo().index.array;
+  const d = dir.clone().normalize();
+  _ray.origin.set(from[0], from[1], from[2]).addScaledVector(d, far); _ray.direction.copy(d).negate();
+  let best = Infinity;
+  for (let i = 0; i < I.length; i += 3) {
+    _ta.fromBufferAttribute(P, I[i]); _tb.fromBufferAttribute(P, I[i + 1]); _tc.fromBufferAttribute(P, I[i + 2]);
+    if (_ray.intersectTriangle(_ta, _tb, _tc, false, _hit)) { const t = _hit.distanceTo(_ray.origin); if (t < best) best = t; }
+  }
+  return best < Infinity ? _ray.origin.clone().addScaledVector(_ray.direction, best) : new THREE.Vector3(from[0], from[1], from[2]).addScaledVector(d, 1);
+}
+// How far the duck reaches forward, back and sideways at one height.
+function girth(y, x = BODY_AT[0]) {
+  const at = [x, y, 0], reach = (dx, dz) => skinAt(new THREE.Vector3(dx, 0, dz), at);
+  const front = reach(1, 0).x, back = reach(-1, 0).x, side = Math.abs(reach(0, 1).z);
+  return { cx: (front + back) / 2, rx: (front - back) / 2, rz: side };
+}
+function strap(dirs, material, { r = 0.045, off = 0.03, closed = false } = {}) {
+  const pts = dirs.map((d) => { const n = d.clone().normalize(); return skinAt(n).addScaledVector(n, off); });
+  return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), pts.length * 3, r, 8, closed), material);
+}
+const UP = new THREE.Vector3(0, 1, 0);
+const along = (mesh, dir) => { mesh.quaternion.setFromUnitVectors(UP, dir.clone().normalize()); return mesh; };
+
+// The mirror-ball duck: the same mesh, tiled in little mirrors. The bill and the eyes stay as they are.
+const mirrorMat = () => mat('mirror', () => {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.1, map: duckMaskTex() });
+  const u = { uBill: { value: new THREE.Color(PINK) }, uEye: { value: new THREE.Color(INK) }, uHead: { value: new THREE.Vector3(...HEAD_AT) }, uBody: { value: new THREE.Vector3(...BODY_AT) }, uHeadR: { value: HEAD_R * 1.08 } };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObj;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', [
+        '#include <common>',
+        'uniform vec3 uBill; uniform vec3 uEye; uniform vec3 uHead; uniform vec3 uBody; uniform float uHeadR; varying vec3 vObj;',
+        'float dhash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }',
+      ].join('\n'))
+      .replace('#include <map_fragment>', [
+        'vec4 duckMask = texture2D( map, vMapUv );',
+        'float duckSkin = 1.0 - max( duckMask.r, duckMask.g );',
+        'vec3 dq = normalize( distance( vObj, uHead ) < uHeadR ? vObj - uHead : vObj - uBody );',
+        'float drows = 20.0;',
+        'float dlat = asin( clamp( dq.y, -1.0, 1.0 ) ) / 3.14159 + 0.5;',
+        'float drow = floor( dlat * drows );',
+        'float dcols = max( 5.0, floor( sin( ( drow + 0.5 ) / drows * 3.14159 ) * drows * 2.0 ) );',
+        'float dlon = atan( dq.z, dq.x ) / 6.28318 + 0.5;',
+        'float dcol = floor( dlon * dcols );',
+        'vec2 dcell = vec2( fract( dlat * drows ), fract( dlon * dcols ) );',
+        'float dtile = smoothstep( 0.0, 0.06, dcell.x ) * smoothstep( 1.0, 0.94, dcell.x ) * smoothstep( 0.0, 0.06, dcell.y ) * smoothstep( 1.0, 0.94, dcell.y );',
+        'vec3 drnd = vec3( dhash( vec2( drow, dcol ) ), dhash( vec2( dcol + 17.0, drow ) ), dhash( vec2( drow + 5.0, dcol + 29.0 ) ) ) - 0.5;',
+        'diffuseColor.rgb = mix( mix( diffuseColor.rgb * mix( 0.2, 0.62 + 0.76 * ( drnd.z + 0.5 ) * ( drnd.x + 0.5 ), dtile ), uBill, duckMask.r ), uEye, duckMask.g );',
+        'diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 1.0 ), duckMask.b );',
+      ].join('\n'))
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= duckSkin; roughnessFactor = mix( 0.3, roughnessFactor, duckSkin );')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( normal + drnd * 0.8 * duckSkin );');
+  };
+  return m;
+});
+
+// Every outfit is a group on the head. Things worn on the body go in a sub-group moved back to the
+// model's own space, so they can be placed with skinAt and girth.
 function makeOutfits(head) {
   const outfits = {};
+  const onBody = (group) => { const b = new THREE.Group(); b.position.set(-HEAD_AT[0], -HEAD_AT[1], -HEAD_AT[2]); group.add(b); return b; };
+  const hex = (h) => '#' + h.toString(16).padStart(6, '0');
   const black = new THREE.MeshPhysicalMaterial({ color: INK, roughness: 0.08, clearcoat: 1 });
+  const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22 });
+  const headBand = (material, r = 0.04) => {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(HEAD_R * 0.99, r, 8, 48, Math.PI * 1.25), material);
+    band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = HEAD_R * 0.22; return band;
+  };
+
   const shades = new THREE.Group();
-  const band = new THREE.Mesh(new THREE.TorusGeometry(HEAD_R * 0.99, 0.04, 8, 48, Math.PI * 1.25), black);
-  band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = HEAD_R * 0.22; shades.add(band);
+  shades.add(headBand(black));
   for (const s of [1, -1]) {
     const d = eyeDir(s);
     const lens = new THREE.Mesh(sphere(), black); lens.scale.set(0.27, 0.21, 0.06);
@@ -201,8 +208,7 @@ function makeOutfits(head) {
   outfits.hat = hat;
 
   const crown = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22 });
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.36, 0.2, 32, 1, true), gold); ring.material.side = THREE.DoubleSide; ring.position.y = 0.1; crown.add(ring);
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.36, 0.2, 32, 1, true), new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22, side: THREE.DoubleSide })); ring.position.y = 0.1; crown.add(ring);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 12), gold); spike.position.set(Math.cos(a) * 0.38, 0.34, Math.sin(a) * 0.38); crown.add(spike);
@@ -211,8 +217,123 @@ function makeOutfits(head) {
   crown.position.set(-0.04, HEAD_R * 0.84, 0); crown.rotation.z = 0.12;
   outfits.crown = crown;
 
+  // Pool party: dive mask, snorkel and a striped swim ring round the middle.
+  const pool = new THREE.Group();
+  pool.add(headBand(vinyl(PINK), 0.05));
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x7fe9ff, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.55 });
+  for (const s of [1, -1]) {
+    const d = eyeDir(s), out = d.clone().multiplyScalar(3);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 10, 32), vinyl(ACID)); rim.position.copy(d).multiplyScalar(HEAD_R * 1.04); rim.lookAt(out); pool.add(rim);
+    const lens = new THREE.Mesh(sphere(), glass); lens.scale.set(0.24, 0.24, 0.05); lens.position.copy(d).multiplyScalar(HEAD_R * 1.04); lens.lookAt(out); pool.add(lens);
+  }
+  pool.add(blob(vinyl(ACID), 0.07, 0.07, 0.24, HEAD_R * 1.0, HEAD_R * 0.3, 0));
+  const pipe = new THREE.CatmullRomCurve3([[0.66, -0.16, 0.6], [0.44, 0.08, 0.84], [0.2, 0.55, 0.86], [0.12, 1.02, 0.8], [0.1, 1.36, 0.76]].map((p) => new THREE.Vector3(...p)));
+  pool.add(new THREE.Mesh(new THREE.TubeGeometry(pipe, 40, 0.07, 10), vinyl(ACID)));
+  pool.add(blob(black, 0.1, 0.1, 0.1, 0.66, -0.16, 0.6));
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.16, 16), vinyl(PINK)); tip.position.set(0.1, 1.34, 0.76); tip.rotation.x = -0.1; pool.add(tip);
+  {
+    const yRing = WATER_Y + 0.22, g = girth(yRing), tube = 0.3;
+    const swim = new THREE.Mesh(new THREE.TorusGeometry(1, tube, 20, 64), vinyl(WHITE, { map: stripeTexture(['#FF2E93', '#ffffff', '#FF2E93', '#ffffff', '#FF2E93', '#ffffff', '#FF2E93', '#ffffff']) }));
+    swim.rotation.x = Math.PI / 2; swim.scale.set(g.rx + tube * 0.45, g.rz + tube * 0.45, 1); swim.position.set(g.cx, yRing, 0);
+    onBody(pool).add(swim);
+    pool.userData.footprint = Math.max(g.rx, g.rz) + tube * 1.5;
+  }
+  outfits.pool = pool;
+
+  // Pride: a six-colour mohawk and a rainbow garland.
+  const pride = new THREE.Group();
+  const tall = [0.44, 0.56, 0.62, 0.58, 0.5, 0.4];
+  RAINBOW.forEach((col, i) => {
+    const a = (40 - i * 24) * Math.PI / 180, d = new THREE.Vector3(Math.sin(a), Math.cos(a), 0);
+    const fin = along(new THREE.Mesh(new THREE.ConeGeometry(0.2, tall[i], 16), vinyl(col)), d);
+    fin.scale.set(1, 1, 0.5); fin.position.copy(d).multiplyScalar(HEAD_R * 0.93 + tall[i] / 2 - 0.04); pride.add(fin);
+  });
+  {
+    // The garland lies on the shoulders: a ring of skin points round the neck, seen from the body's middle.
+    const axis = new THREE.Vector3(HEAD_AT[0] - BODY_AT[0], HEAD_AT[1] - BODY_AT[1], 0).normalize(), side = new THREE.Vector3(0, 0, 1), fwd = new THREE.Vector3().crossVectors(side, axis).negate();
+    const dirs = [];
+    for (let i = 0; i < 36; i++) { const t = (i / 36) * Math.PI * 2; dirs.push(axis.clone().multiplyScalar(Math.cos(0.8)).addScaledVector(fwd, Math.sin(0.8) * Math.cos(t)).addScaledVector(side, Math.sin(0.8) * Math.sin(t))); }
+    const tex = stripeTexture([...RAINBOW, ...RAINBOW, ...RAINBOW, ...RAINBOW].map(hex));
+    onBody(pride).add(strap(dirs, vinyl(WHITE, { map: tex }), { r: 0.12, off: 0.09, closed: true }));
+  }
+  outfits.pride = pride;
+
+  // After dark: a leather cap and a harness.
+  const dark = new THREE.Group();
+  const leather = new THREE.MeshPhysicalMaterial({ color: INK, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.25 });
+  const cap = new THREE.Group();
+  const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.5, 0.18, 36), leather); capBand.position.y = 0.09; cap.add(capBand);
+  const rise = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.52, 0.2, 36), leather); rise.position.set(0.02, 0.27, 0); rise.rotation.z = 0.16; cap.add(rise);
+  const top = new THREE.Mesh(sphere(), leather); top.scale.set(0.67, 0.09, 0.67); top.position.set(0.0, 0.38, 0); top.rotation.z = 0.16; cap.add(top);
+  const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.035, 32, 1, false, 0, Math.PI), black); visor.position.set(0.0, 0.03, 0); visor.rotation.z = -0.26; cap.add(visor);
+  const chain = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.028, 8, 32, Math.PI * 0.8), gold); chain.rotation.set(Math.PI / 2, 0, -Math.PI * 0.4); chain.position.y = 0.1; cap.add(chain);
+  cap.add(blob(gold, 0.07, 0.07, 0.04, 0.6, 0.27, 0, true));
+  cap.position.set(-0.04, HEAD_R * 0.8, 0); cap.rotation.z = 0.06; dark.add(cap);
+  {
+    const body = onBody(dark), f = new THREE.Vector3(1, 0.12, 0).normalize();
+    for (const s of [1, -1]) {
+      const u = new THREE.Vector3(0, Math.sin(0.72) , Math.cos(0.72) * s), dirs = [];
+      for (let i = 0; i < 40; i++) { const t = (i / 40) * Math.PI * 2; dirs.push(f.clone().multiplyScalar(Math.cos(t)).addScaledVector(u, Math.sin(t))); }
+      body.add(strap(dirs, leather, { r: 0.075, off: 0.04, closed: true }));
+    }
+    const chest = skinAt(f), oring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.05, 10, 28), gold);
+    oring.position.copy(chest).addScaledVector(f, 0.1); oring.lookAt(chest.clone().addScaledVector(f, 3)); body.add(oring);
+  }
+  outfits.afterdark = dark;
+
+  // Disco: the duck itself turns into a mirror ball.
+  const discoFit = new THREE.Group(); discoFit.userData.skin = mirrorMat();
+  outfits.disco = discoFit;
+
+  // Rodeo: a cowboy hat with a sheriff star.
+  const cowboy = new THREE.Group();
+  {
+    const prof = [[0, 0.56], [0.16, 0.6], [0.32, 0.6], [0.4, 0.53], [0.45, 0.07], [0.48, 0.025], [0.8, 0.03], [0.84, 0.06], [0.8, 0], [0.48, -0.02], [0.44, -0.03]].map(([x, y]) => new THREE.Vector2(x, y));
+    const g = new THREE.LatheGeometry(prof, 56), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      let x = p.getX(i), y = p.getY(i), z = p.getZ(i); const r = Math.hypot(x, z);
+      y += smooth(0.47, 0.84, r) * 0.27 * (z * z) / 0.7;                    // sides of the brim curl up
+      if (r < 0.47 && y > 0.05) { z *= 0.84; if (y > 0.5) y -= 0.1 * Math.exp(-(z * z) / 0.012); } // pinched crown with a crease
+      p.setXYZ(i, x, y, z);
+    }
+    g.computeVertexNormals();
+    cowboy.add(new THREE.Mesh(g, new THREE.MeshPhysicalMaterial({ color: WHITE, roughness: 0.45, clearcoat: 0.3, side: THREE.DoubleSide })));
+    const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.045, 8, 40), vinyl(PINK)); hatBand.rotation.x = Math.PI / 2; hatBand.scale.set(1, 0.84, 1); hatBand.position.y = 0.11; cowboy.add(hatBand);
+    const star = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.055 : 0.13; star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+    const badge = new THREE.Mesh(new THREE.ExtrudeGeometry(star, { depth: 0.03, bevelEnabled: false }), gold); badge.rotation.y = Math.PI / 2; badge.position.set(0.47, 0.2, 0); badge.scale.setScalar(1.25); cowboy.add(badge);
+  }
+  cowboy.position.set(-0.04, HEAD_R * 0.66, 0); cowboy.rotation.z = 0.1;
+  outfits.cowboy = cowboy;
+
+  // Devil: horns and a pointed tail.
+  const devil = new THREE.Group();
+  const red = vinyl(0xff1f3d);
+  const hornGeo = new THREE.ConeGeometry(0.16, 0.62, 18, 10);
+  { const p = hornGeo.attributes.position; for (let i = 0; i < p.count; i++) { const t = (p.getY(i) + 0.31) / 0.62; p.setX(i, p.getX(i) + 0.24 * t * t); } hornGeo.computeVertexNormals(); }
+  for (const s of [1, -1]) {
+    const d = new THREE.Vector3(0.02, 0.76, 0.65 * s).normalize();
+    const horn = along(new THREE.Mesh(hornGeo, red), d); horn.rotateY(s * Math.PI / 2);
+    horn.scale.setScalar(1.3); horn.position.copy(d).multiplyScalar(HEAD_R * 0.9 + 0.34); devil.add(horn);
+  }
+  {
+    const body = onBody(devil), root = skinAt(new THREE.Vector3(-1, 0.02, 0.38));
+    const path = [[0.1, 0, 0], [-0.45, 0.1, 0.1], [-0.85, 0.55, 0.18], [-0.7, 1.15, 0.12], [-0.95, 1.6, 0.05]].map((o) => root.clone().add(new THREE.Vector3(...o)));
+    const curve = new THREE.CatmullRomCurve3(path);
+    body.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.07, 10), red));
+    const end = curve.getPoint(1), dir = curve.getTangent(1);
+    const spade = along(new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.42, 4), red), dir); spade.scale.set(1, 1, 0.4); spade.position.copy(end).addScaledVector(dir, 0.16); body.add(spade);
+  }
+  outfits.devil = devil;
+
   for (const k in outfits) { outfits[k].scale.setScalar(0.001); outfits[k].visible = false; head.add(outfits[k]); }
   return outfits;
+}
+// Put an outfit on a duck straight away (the page eases it in instead; the test page uses this).
+function wear(duck, outfits, name) {
+  for (const k in outfits) { outfits[k].visible = k === name; outfits[k].scale.setScalar(k === name ? 1 : 0.001); }
+  const skin = outfits[name] && outfits[name].userData.skin;
+  if (skin) duck.userData.mesh.material = skin;
 }
 
 function stripeTexture(colors, { caps = false } = {}) {
@@ -302,6 +423,8 @@ function makeLilo(color) {
   return g;
 }
 
+export { makeDuck, makeOutfits, wear }; // for test pages
+
 export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
@@ -388,13 +511,16 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
 
   // Floaters
   const floaters = [];
+  const box = new THREE.Box3(), v3b = new THREE.Vector3();
   function addFloater(obj, o) {
     const f = Object.assign({ obj, x: 0, z: 0, base: 0, rot: 0, spin: 0, orbit: 0, phase: Math.random() * 6, hopY: 0, hopV: 0, twirl: 0, tilt: 1, scale: obj.scale.x, pop: 1 }, o);
     f.r = Math.hypot(f.x, f.z); f.a = Math.atan2(f.z, f.x);
+    // Footprint on the water, as a circle, so floaters can keep out of each other.
+    if (f.rad === undefined) { const size = box.setFromObject(obj).getSize(v3b); f.rad = Math.max(size.x, size.z) * 0.46; }
     obj.traverse((m) => { m.userData.floater = f; });
     floaters.push(f); scene.add(obj); return f;
   }
-  const hero = makeDuck(PINK, { hero: true }); hero.scale.setScalar(1.25);
+  const hero = makeDuck(PINK); hero.scale.setScalar(1.25);
   const heroF = addFloater(hero, { x: 0, z: 0, base: -0.08, poke: true, hero: true, tilt: 0.6 });
   const outfits = makeOutfits(hero.userData.head);
   let outfit = 'none';
@@ -442,13 +568,15 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
   }
 
   // State
-  let progress = 0, target = 0, time = 0, last = performance.now(), running = true, portrait = false, ready = false;
+  let focus = 0, focusTarget = 0, progress = 0, target = 0, time = 0, last = performance.now(), running = true, portrait = false, ready = false;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
+  const view = { x: 0, y: 0, w: 1, h: 1, sx: NaN, sy: NaN }; // where the duck sits on screen, as a view offset
+  const stageEl = document.querySelector('.dress-stage');
   const ray = new THREE.Raycaster(); const v2 = new THREE.Vector2(); const v3 = new THREE.Vector3(); const look = new THREE.Vector3();
 
   function resize() {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
-    renderer.setSize(w, h, false); camera.aspect = w / h; portrait = w / h < 0.85;
+    renderer.setSize(w, h, false); camera.aspect = w / h; portrait = w / h < 0.85 || w < 900; // the copy runs full width under 900px, so the duck goes underneath it
     camera.fov = portrait ? 50 : 38;
     // Push the duck to the right on wide screens and down on phones, so the copy has room.
     if (portrait) {
@@ -456,12 +584,20 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
       const cta = document.querySelector('.hero__cta');
       const bottom = cta ? cta.getBoundingClientRect().bottom + window.scrollY : h * 0.7;
       const centre = Math.min(0.83, Math.max(0.7, (bottom + h) / 2 / h + 0.02));
-      camera.setViewOffset(w, h, 0, -h * (centre - 0.47), w, h);
-    } else camera.setViewOffset(w, h, -w * 0.2, -h * 0.03, w, h);
+      view.x = 0; view.y = -h * (centre - 0.47);
+    } else { view.x = -w * 0.2; view.y = -h * 0.03; }
+    view.w = w; view.h = h; view.sx = NaN; // makes the next frame set the view again
     camera.updateProjectionMatrix();
   }
 
-  function setOutfit(name) { outfit = name; for (const k in outfits) outfits[k].visible = outfits[k].visible || k === name; heroF.hopV = Math.max(heroF.hopV, 2.2); }
+  const heroSkin = hero.userData.mesh.material, heroRad = heroF.rad;
+  function setOutfit(name) {
+    outfit = name; for (const k in outfits) outfits[k].visible = outfits[k].visible || k === name;
+    const o = outfits[name];
+    hero.userData.mesh.material = (o && o.userData.skin) || heroSkin;
+    heroF.rad = Math.max(heroRad, ((o && o.userData.footprint) || 0) * hero.scale.x); // a swim ring needs more room
+    heroF.hopV = Math.max(heroF.hopV, 2.2);
+  }
 
   function hop(f, strength = 4.2) { if (f.hopY < 0.05) { f.hopV = strength; f.twirl = (Math.random() < 0.5 ? 1 : -1) * 9; } }
 
@@ -477,6 +613,26 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     if (d.y < -0.02) { const t = -o.y / d.y; if (t < 46) { const x = o.x + d.x * t, z = o.z + d.z * t; ripple(x, z, 1.4); drop(x, z); return 'water'; } }
     return null;
   }
+  // Nothing in the pool may sit inside anything else. Overlapping footprints push apart on the water
+  // plane; the big duck in the middle never moves, everything else shares the push.
+  function separate(ease) {
+    const n = floaters.length;
+    for (let i = 0; i < n; i++) { const f = floaters[i]; f.px = f.r ? Math.cos(f.a) * f.r : f.x; f.pz = f.r ? Math.sin(f.a) * f.r : f.z; f.moved = false; }
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const A = floaters[i], B = floaters[j];
+      if (A.hero && B.hero) continue;
+      let dx = B.px - A.px, dz = B.pz - A.pz, d = Math.hypot(dx, dz);
+      const need = A.rad + B.rad + 0.12;
+      if (d >= need) continue;
+      if (d < 1e-3) { const t = i * 2.4 + j; dx = Math.cos(t); dz = Math.sin(t); d = 1; }
+      const push = ((need - d) * ease) / d, wa = A.hero ? 0 : B.hero ? 1 : 0.5;
+      A.px -= dx * push * wa; A.pz -= dz * push * wa; B.px += dx * push * (1 - wa); B.pz += dz * push * (1 - wa);
+      A.moved = A.moved || wa > 0; B.moved = B.moved || wa < 1;
+    }
+    for (let i = 0; i < n; i++) { const f = floaters[i]; if (f.moved) { f.r = Math.hypot(f.px, f.pz); f.a = Math.atan2(f.pz, f.px); } }
+  }
+  for (let i = 0; i < 80; i++) separate(0.5); // start already untangled
+
   function rain(n = 14) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.3, r = 2.5 + Math.random() * 6; drop(Math.cos(a) * r, Math.sin(a) * r, Math.random() * 1.6); } }
 
   function frame(now) {
@@ -511,8 +667,9 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     disco.position.y = lerp(22, 5.4, smooth(0.55, 0.95, tod)) + Math.sin(time * 0.8) * 0.08; ball.rotation.y = time * 0.6;
 
     // Floaters
+    for (const f of floaters) if (f.orbit && !reduced) f.a += f.orbit * dt;
+    separate(1 - Math.exp(-dt * 6));
     for (const f of floaters) {
-      if (f.orbit && !reduced) f.a += f.orbit * dt;
       const x = f.r ? Math.cos(f.a) * f.r : f.x, z = f.r ? Math.sin(f.a) * f.r : f.z;
       const h = waveH(x, z, time);
       if (f.hopV || f.hopY > 0) {
@@ -531,10 +688,17 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
 
     // Camera: a slow orbit from 3pm to 10pm, plus a little pointer parallax.
     const a = lerp(-0.18, 1.5, p) + pointer.sx * 0.07;
-    const rad = (portrait ? 13.5 : 10.2) - 1.2 * Math.sin(p * Math.PI);
-    const cy = lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)) - pointer.sy * 0.25;
+    // On the dress-up stage the camera comes in level with the duck, so the outfit is what you see.
+    focus += (focusTarget - focus) * Math.min(1, reduced ? 1 : dt * 3);
+    const rad = lerp((portrait ? 13.5 : 10.2) - 1.2 * Math.sin(p * Math.PI), portrait ? 11.5 : 12.5, focus);
+    const cy = lerp(lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)), 2.6, focus) - pointer.sy * 0.25;
     camera.position.set(Math.sin(a) * rad, cy, Math.cos(a) * rad);
-    look.set(0, lerp(1.35, 2.3, smooth(0.6, 1, p)), 0); camera.lookAt(look);
+    look.set(0, lerp(lerp(1.35, 2.3, smooth(0.6, 1, p)), 2.1, focus), 0); camera.lookAt(look);
+    // Where the duck lands on screen. Where the copy runs full width, the stage is a gap in the page,
+    // so the duck follows that gap as the page scrolls.
+    let ox = view.x, oy = view.y;
+    if (focus > 0.001 && portrait && stageEl) { const r = stageEl.getBoundingClientRect(); oy = lerp(oy, -(r.top + r.height / 2 - view.h / 2), focus); }
+    if (ox !== view.sx || oy !== view.sy) { view.sx = ox; view.sy = oy; camera.setViewOffset(view.w, view.h, ox, oy, view.w, view.h); }
     if (!heroF.twirl) { const want = lerp(-0.18, 1.5, p) - 0.95; heroF.rot += Math.atan2(Math.sin(want - heroF.rot), Math.cos(want - heroF.rot)) * Math.min(1, reduced ? 1 : dt * 1.5); }
 
     renderer.render(scene, camera);
@@ -546,5 +710,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
   document.addEventListener('visibilitychange', () => { const on = !document.hidden; if (on && !running) { running = true; last = performance.now(); requestAnimationFrame(frame); } else if (!on) running = false; });
   if (!reduced) window.addEventListener('pointermove', (e) => { pointer.x = (e.clientX / window.innerWidth) * 2 - 1; pointer.y = (e.clientY / window.innerHeight) * 2 - 1; }, { passive: true });
 
-  return { setProgress: (v) => { target = clamp01(v); }, setOutfit, poke, rain, resize };
+  return { setProgress: (v) => { target = clamp01(v); }, setFocus: (on) => { focusTarget = on ? 1 : 0; }, setOutfit, poke, rain, resize,
+    // For tests: how many pairs of floaters still overlap, and by how much at worst.
+    overlaps: () => { let n = 0, worst = 0; for (let i = 0; i < floaters.length; i++) for (let j = i + 1; j < floaters.length; j++) { const A = floaters[i], B = floaters[j]; const gap = Math.hypot(A.obj.position.x - B.obj.position.x, A.obj.position.z - B.obj.position.z) - A.rad - B.rad; if (gap < -0.02) { n++; worst = Math.min(worst, gap); } } return { floaters: floaters.length, pairs: n, worst: +worst.toFixed(2) }; } };
 }

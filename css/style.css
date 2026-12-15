@@ -216,6 +216,9 @@ section { padding: clamp(70px, 12vh, 150px) var(--pad); position: relative; scro
 .edition__info { padding: 16px 18px 18px; border-top: 3px solid var(--ink); background: var(--white); color: var(--ink); display: grid; gap: 4px; align-content: start; min-height: 8.6em; }
 .edition__info h3 { font-family: var(--display); font-weight: 400; font-synthesis: none; font-size: 20px; line-height: 1.1; }
 .edition__tag { font-weight: 700; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+.dress-stage { height: clamp(200px, 34vh, 380px); }
+@media (min-width: 900px) { .dress { max-width: min(600px, 50%); } }
+@media (max-width: 899px) { .dress-stage { height: 54vh; } }
 .edition--pool { background: var(--pink); }
 .edition--pool .logo__label { background: var(--ink); color: var(--pink); }
 .edition--pool .duck .d { fill: var(--ink); }
