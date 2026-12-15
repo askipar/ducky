@@ -1,0 +1,16 @@
+// Hosting for https://duckies.party on Cloudflare Workers (static files only, no code runs).
+// Cloudflare builds and deploys this repository on every push to its production branch.
+// There is no build step: the files in this folder are the site.
+{
+	"name": "duckies",
+	"compatibility_date": "2026-12-15",
+	"assets": {
+		// The repository root is the site. `.assetsignore` lists what is not uploaded.
+		"directory": "."
+	},
+	// Cloudflare creates the DNS records and certificates for these on deploy.
+	"routes": [
+		{ "pattern": "duckies.party", "custom_domain": true },
+		{ "pattern": "www.duckies.party", "custom_domain": true }
+	]
+}

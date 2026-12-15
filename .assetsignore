@@ -1,0 +1,8 @@
+# Not part of the site: never uploaded to Cloudflare.
+.git
+.gitignore
+.assetsignore
+.wrangler
+node_modules
+wrangler.jsonc
+README.md
