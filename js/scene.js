@@ -1,9 +1,9 @@
 // DUCKIES pool scene. One fixed canvas behind the page.
 // The scroll position drives the time of day: 3pm sun at the top, 10pm disco at the bottom.
 import * as THREE from '../vendor/three.module.js';
-import { DUCK_P, DUCK_N, DUCK_UV, DUCK_I } from './duck-model.js';
+import { DUCK_P, DUCK_I, DUCK_BILL } from './duck-model.js';
 
-const PINK = 0xff2e93, ACID = 0xc6ff00, INK = 0x0a0a0a, WHITE = 0xffffff, GOLD = 0xffc93c;
+const PINK = 0xff2e93, ACID = 0xc6ff00, INK = 0x0a0a0a, WHITE = 0xffffff, GOLD = 0xffc93c, YELLOW = 0xffc61a, ORANGE = 0xff4a1c;
 const RAINBOW = [0xff1f3d, 0xff8a00, 0xffe600, 0x1fd655, 0x1e6bff, 0x9b2bff];
 
 // Keep in sync with waveH() in the water shader below.
@@ -58,56 +58,117 @@ function blob(material, sx, sy, sz, x, y, z, lo) {
 }
 
 // Shared by the duck and its outfits, so they cannot drift apart.
-const HEAD_R = 0.82;
-const HEAD_AT = [0.6, 1.6, 0];
-const eyeDir = (s) => new THREE.Vector3(0.79, 0.31, 0.52 * s).normalize(); // where the model's painted eyes sit
+const HR = 0.82;                 // the head's radius on the model as it comes; outfits are drawn at this size
+const HEAD_K = 1.32;             // how much bigger the page makes the head
+const NECK = [0.6, 0.85, 0];     // the head grows from here
+const HEAD_R = HR * HEAD_K;
+const HEAD_SINK = 0.17;          // and then settles into the body by this much
+const HEAD_AT = [NECK[0], NECK[1] + (1.6 - NECK[1]) * HEAD_K - HEAD_SINK, NECK[2]];
+const EYE = [0.76, 0.3, 0.52];    // which way each eye faces from the middle of the head (z flips for the other side)
+const eyeDir = (s) => new THREE.Vector3(EYE[0], EYE[1], EYE[2] * s).normalize();
 const BODY_AT = [-0.05, 0.1, 0]; // middle of the body, in the model's own space
 const WATER_Y = -0.36;           // where the water line crosses the model, in its own space
 
 // ---- The duck ----
-// The mesh is a real model (see duck-model.js for the source and licence). It arrives already turned to
-// face +x with its head on HEAD_AT. A mask image says where the bill, the eyes and the eye glints are,
-// so one mesh can be any colour: the shader paints body, bill and eyes from that mask.
+// The mesh is a real model (see duck-model.js for the source and licence). It arrives turned to face +x.
+// The page then pushes it toward a cartoon bath duck: a bigger head, a flat wide bill, a rounder body and
+// a smaller tail. The shader colours the bill (whatever sticks out of the front of the head) and draws
+// the big eyes, so one mesh can be any colour and no texture is needed.
 const DUCK_LIFT = 0.36; // the model's base sits below the old duck's, so raise it to float at the same line
+function shapeDuck(pos) {
+  const H0 = [0.6, 1.6, 0], B0 = [1.4, 1.36, 0];
+  for (let i = 0, v = 0; i < pos.length; i += 3, v++) {
+    let x = pos[i], y = pos[i + 1], z = pos[i + 2];
+    if (x > 1.15 && y > 1.0) { // the bill: shorter, flatter and wider. The further a point stands out from the head, the more it moves, so the bill stays joined on.
+      const w = smooth(1.03, 1.22, Math.hypot(x - H0[0], y - H0[1], z - H0[2]) / HR);
+      x = lerp(x, B0[0] + (x - B0[0]) * 0.8, w); y = lerp(y, B0[1] + (y - B0[1]) * 0.62 - 0.05, w); z = lerp(z, z * 1.36, w);
+    }
+    const head = smooth(0.72, 1.0, y) * smooth(-0.75, -0.35, x), tail = smooth(-0.75, -1.05, x) * smooth(0.3, 0.6, y);
+    const body = 1 - head;
+    x = lerp(x, BODY_AT[0] + (x - BODY_AT[0]) * 0.93, body); z = lerp(z, z * 1.1, body);
+    const t = lerp(1, 0.68, tail); x = -0.85 + (x + 0.85) * t; y = 0.45 + (y - 0.45) * t; z *= t;
+    const k = lerp(1, HEAD_K, head);
+    pos[i] = NECK[0] + (x - NECK[0]) * k; pos[i + 1] = NECK[1] + (y - NECK[1]) * k - HEAD_SINK * head; pos[i + 2] = NECK[2] + (z - NECK[2]) * k;
+  }
+}
+// Smooth normals for the reshaped mesh. Vertices that share a place (the model is cut along its texture
+// seams) share a normal, so no seam shows.
+function smoothNormals(pos, index) {
+  const slot = new Map(), of = new Int32Array(pos.length / 3); let n = 0;
+  for (let v = 0; v < of.length; v++) { const key = DUCK_P[v * 3] + ',' + DUCK_P[v * 3 + 1] + ',' + DUCK_P[v * 3 + 2]; let s = slot.get(key); if (s === undefined) { s = n++; slot.set(key, s); } of[v] = s; }
+  const sum = new Float32Array(n * 3), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < index.length; i += 3) {
+    a.fromArray(pos, index[i] * 3); b.fromArray(pos, index[i + 1] * 3); c.fromArray(pos, index[i + 2] * 3);
+    b.sub(a); c.sub(a); b.cross(c); // length is twice the triangle's area, so big triangles count for more
+    for (let j = 0; j < 3; j++) { const s = of[index[i + j]] * 3; sum[s] += b.x; sum[s + 1] += b.y; sum[s + 2] += b.z; }
+  }
+  const out = new Float32Array(pos.length);
+  for (let v = 0; v < of.length; v++) { const s = of[v] * 3, l = Math.hypot(sum[s], sum[s + 1], sum[s + 2]) || 1; out[v * 3] = sum[s] / l; out[v * 3 + 1] = sum[s + 1] / l; out[v * 3 + 2] = sum[s + 2] / l; }
+  return out;
+}
 const duckGeo = () => geom('duck', () => {
   const g = new THREE.BufferGeometry();
   const scaled = (src, by) => { const out = new Float32Array(src.length); for (let i = 0; i < src.length; i++) out[i] = src[i] / by; return out; };
-  g.setAttribute('position', new THREE.BufferAttribute(scaled(DUCK_P, 1000), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(scaled(DUCK_N, 127), 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(scaled(DUCK_UV, 4095), 2));
+  const pos = scaled(DUCK_P, 1000); shapeDuck(pos);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(smoothNormals(pos, DUCK_I), 3));
+  g.setAttribute('aBill', new THREE.BufferAttribute(Float32Array.from(DUCK_BILL), 1));
   g.setIndex(new THREE.BufferAttribute(DUCK_I, 1));
   return g;
 });
-let duckMask = null;
-function duckMaskTex() {
-  if (!duckMask) {
-    duckMask = new THREE.TextureLoader().load(new URL('../models/duck-mask.png', import.meta.url).href);
-    duckMask.flipY = false; duckMask.colorSpace = THREE.NoColorSpace; duckMask.anisotropy = 4;
-  }
-  return duckMask;
+// Shader pieces every duck material shares: the bill, and two big cartoon eyes drawn on
+// the head (white, a dark pupil looking ahead, a glint, a thin dark rim).
+const DUCK_GLSL = `
+uniform vec3 uBill; uniform vec3 uHead; uniform float uHeadR; varying vec3 vObj; varying float vBill;
+// The bill is the part of the bill's own triangles that stands clear of the head.
+float duckBillAt( vec3 obj ) { float d = length( obj - uHead ) / uHeadR; float w = fwidth( d ) + 0.0001; return step( 0.001, vBill ) * smoothstep( 1.1 - w, 1.1 + w, d ); }
+float duckOval( vec2 p, vec2 c, vec2 r ) { float d = length( ( p - c ) / r ); float w = fwidth( d ) + 0.0001; return 1.0 - smoothstep( 1.0 - w, 1.0 + w, d ); }
+// x: rim, y: white, z: pupil, w: glint
+vec4 duckEyes( vec3 obj ) {
+  vec3 q = ( obj - uHead ) / uHeadR; float len = length( q ); float s = q.z < 0.0 ? -1.0 : 1.0;
+  vec3 e = normalize( vec3( ${EYE[0].toFixed(3)}, ${EYE[1].toFixed(3)}, ${EYE[2].toFixed(3)} * s ) );
+  vec3 rt = normalize( cross( vec3( 0.0, 1.0, 0.0 ), e ) ); vec3 up = cross( e, rt ); vec3 n = q / len;
+  if ( dot( n, e ) < 0.45 || len < 0.8 || len > 1.2 ) return vec4( 0.0 );
+  vec2 p = vec2( dot( n, rt ) * s, dot( n, up ) ); // x runs toward the bill on both sides
+  return vec4( duckOval( p, vec2( 0.0 ), vec2( 0.325, 0.4 ) ), duckOval( p, vec2( 0.0 ), vec2( 0.29, 0.365 ) ), duckOval( p, vec2( 0.075, -0.03 ), vec2( 0.165, 0.225 ) ), duckOval( p, vec2( 0.02, 0.075 ), vec2( 0.055, 0.065 ) ) );
 }
-function paintDuck(shader) {
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform vec3 uBill;\nuniform vec3 uEye;')
-    .replace('#include <map_fragment>', [
-      'vec4 duckMask = texture2D( map, vMapUv );',
-      'diffuseColor.rgb = mix( mix( diffuseColor.rgb, uBill, duckMask.r ), uEye, duckMask.g );',
-      'diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 1.0 ), duckMask.b );',
-    ].join('\n'));
+vec3 duckPaint( vec3 base, float bill, vec4 eyes ) {
+  vec3 c = mix( base, uBill, bill );
+  c = mix( c, vec3( 0.006 ), eyes.x ); c = mix( c, vec3( 1.0 ), eyes.y ); c = mix( c, vec3( 0.006 ), eyes.z ); return mix( c, vec3( 1.0 ), eyes.w );
+}`;
+function duckShader(shader, bill, mirror) {
+  shader.uniforms.uBill = { value: bill }; shader.uniforms.uHead = { value: new THREE.Vector3(...HEAD_AT) }; shader.uniforms.uHeadR = { value: HEAD_R };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float aBill; varying vec3 vObj; varying float vBill;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vBill = aBill;');
+  let f = shader.fragmentShader.replace('#include <common>', '#include <common>' + DUCK_GLSL + (mirror ? MIRROR_GLSL : ''));
+  f = f.replace('#include <map_fragment>', [
+    'float duckBill = duckBillAt( vObj );',
+    'vec4 duckEye = duckEyes( vObj ) * ( 1.0 - duckBill );',
+    'float duckSkin = 1.0 - max( duckBill, duckEye.x );',
+    mirror ? 'vec4 duckTile = mirrorTile( vObj ); diffuseColor.rgb *= duckTile.w;' : '',
+    'diffuseColor.rgb = duckPaint( diffuseColor.rgb, duckBill, duckEye );',
+  ].join('\n'));
+  // Eyes are glossy like glass; on the mirror duck the bill and eyes are not mirrors.
+  f = f.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.08, duckEye.x );' + (mirror ? '\nmetalnessFactor *= duckSkin; roughnessFactor = mix( 0.3, roughnessFactor, max( duckSkin, duckEye.x ) );' : ''));
+  if (mirror) f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( normal + duckTile.xyz * 0.8 * duckSkin );');
+  shader.fragmentShader = f;
 }
+const BILL_OF = { [PINK]: ACID, [ACID]: PINK, [INK]: PINK, [WHITE]: PINK, [YELLOW]: ORANGE };
 const duckMat = (color) => mat('duck' + color, () => {
-  const m = vinyl(color, { map: duckMaskTex() });
-  const bill = new THREE.Color(color === ACID ? PINK : ACID), eye = new THREE.Color(color === INK ? PINK : INK);
-  m.onBeforeCompile = (shader) => { shader.uniforms.uBill = { value: bill }; shader.uniforms.uEye = { value: eye }; paintDuck(shader); };
+  const m = vinyl(color);
+  const bill = new THREE.Color(BILL_OF[color] || ACID);
+  m.onBeforeCompile = (shader) => duckShader(shader, bill, false);
   return m;
 });
 
-// A classic bath duck. It faces +x.
+// A cartoon bath duck. It faces +x.
 function makeDuck(color) {
   const g = new THREE.Group();
   const lift = new THREE.Group(); lift.position.y = DUCK_LIFT; g.add(lift);
   const mesh = new THREE.Mesh(duckGeo(), duckMat(color)); lift.add(mesh);
-  const head = new THREE.Group(); head.position.set(HEAD_AT[0], HEAD_AT[1], HEAD_AT[2]); lift.add(head);
+  // Outfits are drawn for a head of radius HR; the head group scales them up to the real head.
+  const head = new THREE.Group(); head.position.set(HEAD_AT[0], HEAD_AT[1], HEAD_AT[2]); head.scale.setScalar(HEAD_K); lift.add(head);
   g.userData.head = head; g.userData.mesh = mesh;
   return g;
 }
@@ -141,39 +202,24 @@ const UP = new THREE.Vector3(0, 1, 0);
 const along = (mesh, dir) => { mesh.quaternion.setFromUnitVectors(UP, dir.clone().normalize()); return mesh; };
 
 // The mirror-ball duck: the same mesh, tiled in little mirrors. The bill and the eyes stay as they are.
+const MIRROR_GLSL = `
+uniform vec3 uBody;
+float dhash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+// xyz: how this mirror is tipped, w: its brightness (dark in the gaps between mirrors)
+vec4 mirrorTile( vec3 obj ) {
+  vec3 q = normalize( distance( obj, uHead ) < uHeadR * 1.08 ? obj - uHead : obj - uBody );
+  float rows = 20.0; float lat = asin( clamp( q.y, -1.0, 1.0 ) ) / 3.14159 + 0.5; float row = floor( lat * rows );
+  float cols = max( 5.0, floor( sin( ( row + 0.5 ) / rows * 3.14159 ) * rows * 2.0 ) );
+  float lon = atan( q.z, q.x ) / 6.28318 + 0.5; float col = floor( lon * cols );
+  vec2 cell = vec2( fract( lat * rows ), fract( lon * cols ) );
+  float tile = smoothstep( 0.0, 0.06, cell.x ) * smoothstep( 1.0, 0.94, cell.x ) * smoothstep( 0.0, 0.06, cell.y ) * smoothstep( 1.0, 0.94, cell.y );
+  vec3 rnd = vec3( dhash( vec2( row, col ) ), dhash( vec2( col + 17.0, row ) ), dhash( vec2( row + 5.0, col + 29.0 ) ) ) - 0.5;
+  return vec4( rnd, mix( 0.2, 0.62 + 0.76 * ( rnd.z + 0.5 ) * ( rnd.x + 0.5 ), tile ) );
+}`;
 const mirrorMat = () => mat('mirror', () => {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.1, map: duckMaskTex() });
-  const u = { uBill: { value: new THREE.Color(PINK) }, uEye: { value: new THREE.Color(INK) }, uHead: { value: new THREE.Vector3(...HEAD_AT) }, uBody: { value: new THREE.Vector3(...BODY_AT) }, uHeadR: { value: HEAD_R * 1.08 } };
-  m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vObj;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', [
-        '#include <common>',
-        'uniform vec3 uBill; uniform vec3 uEye; uniform vec3 uHead; uniform vec3 uBody; uniform float uHeadR; varying vec3 vObj;',
-        'float dhash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }',
-      ].join('\n'))
-      .replace('#include <map_fragment>', [
-        'vec4 duckMask = texture2D( map, vMapUv );',
-        'float duckSkin = 1.0 - max( duckMask.r, duckMask.g );',
-        'vec3 dq = normalize( distance( vObj, uHead ) < uHeadR ? vObj - uHead : vObj - uBody );',
-        'float drows = 20.0;',
-        'float dlat = asin( clamp( dq.y, -1.0, 1.0 ) ) / 3.14159 + 0.5;',
-        'float drow = floor( dlat * drows );',
-        'float dcols = max( 5.0, floor( sin( ( drow + 0.5 ) / drows * 3.14159 ) * drows * 2.0 ) );',
-        'float dlon = atan( dq.z, dq.x ) / 6.28318 + 0.5;',
-        'float dcol = floor( dlon * dcols );',
-        'vec2 dcell = vec2( fract( dlat * drows ), fract( dlon * dcols ) );',
-        'float dtile = smoothstep( 0.0, 0.06, dcell.x ) * smoothstep( 1.0, 0.94, dcell.x ) * smoothstep( 0.0, 0.06, dcell.y ) * smoothstep( 1.0, 0.94, dcell.y );',
-        'vec3 drnd = vec3( dhash( vec2( drow, dcol ) ), dhash( vec2( dcol + 17.0, drow ) ), dhash( vec2( drow + 5.0, dcol + 29.0 ) ) ) - 0.5;',
-        'diffuseColor.rgb = mix( mix( diffuseColor.rgb * mix( 0.2, 0.62 + 0.76 * ( drnd.z + 0.5 ) * ( drnd.x + 0.5 ), dtile ), uBill, duckMask.r ), uEye, duckMask.g );',
-        'diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 1.0 ), duckMask.b );',
-      ].join('\n'))
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= duckSkin; roughnessFactor = mix( 0.3, roughnessFactor, duckSkin );')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( normal + drnd * 0.8 * duckSkin );');
-  };
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.1 });
+  const bill = new THREE.Color(PINK);
+  m.onBeforeCompile = (shader) => { shader.uniforms.uBody = { value: new THREE.Vector3(...BODY_AT) }; duckShader(shader, bill, true); };
   return m;
 });
 
@@ -181,30 +227,30 @@ const mirrorMat = () => mat('mirror', () => {
 // model's own space, so they can be placed with skinAt and girth.
 function makeOutfits(head) {
   const outfits = {};
-  const onBody = (group) => { const b = new THREE.Group(); b.position.set(-HEAD_AT[0], -HEAD_AT[1], -HEAD_AT[2]); group.add(b); return b; };
+  const onBody = (group) => { const b = new THREE.Group(); b.scale.setScalar(1 / HEAD_K); b.position.set(-HEAD_AT[0] / HEAD_K, -HEAD_AT[1] / HEAD_K, -HEAD_AT[2] / HEAD_K); group.add(b); return b; };
   const hex = (h) => '#' + h.toString(16).padStart(6, '0');
   const black = new THREE.MeshPhysicalMaterial({ color: INK, roughness: 0.08, clearcoat: 1 });
   const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22 });
   const headBand = (material, r = 0.04) => {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(HEAD_R * 0.99, r, 8, 48, Math.PI * 1.25), material);
-    band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = HEAD_R * 0.22; return band;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(HR * 0.99, r, 8, 48, Math.PI * 1.25), material);
+    band.rotation.set(Math.PI / 2, 0, Math.PI * 0.375); band.position.y = HR * 0.22; return band;
   };
 
   const shades = new THREE.Group();
   shades.add(headBand(black));
   for (const s of [1, -1]) {
     const d = eyeDir(s);
-    const lens = new THREE.Mesh(sphere(), black); lens.scale.set(0.27, 0.21, 0.06);
-    lens.position.copy(d).multiplyScalar(HEAD_R); lens.lookAt(d.clone().multiplyScalar(3)); shades.add(lens);
+    const lens = new THREE.Mesh(sphere(), black); lens.scale.set(0.36, 0.34, 0.07);
+    lens.position.copy(d).multiplyScalar(HR); lens.lookAt(d.clone().multiplyScalar(3)); shades.add(lens);
   }
-  const bridge = new THREE.Mesh(sphere(), black); bridge.scale.set(0.05, 0.05, 0.3); bridge.position.set(HEAD_R * 0.97, HEAD_R * 0.22, 0); shades.add(bridge);
+  const bridge = new THREE.Mesh(sphere(), black); bridge.scale.set(0.05, 0.06, 0.3); bridge.position.set(HR * 0.97, HR * 0.22, 0); shades.add(bridge);
   outfits.shades = shades;
 
   const hat = new THREE.Group();
   const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 32), vinyl(ACID)); cone.position.y = 0.42; hat.add(cone);
   hat.add(blob(vinyl(WHITE), 0.1, 0.1, 0.1, 0, 0.88, 0));
   const brim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 10, 32), vinyl(PINK)); brim.rotation.x = Math.PI / 2; brim.position.y = 0.02; hat.add(brim);
-  hat.position.set(-0.06, HEAD_R * 0.9, 0); hat.rotation.z = 0.16;
+  hat.position.set(-0.06, HR * 0.9, 0); hat.rotation.z = 0.16;
   outfits.hat = hat;
 
   const crown = new THREE.Group();
@@ -214,7 +260,7 @@ function makeOutfits(head) {
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 12), gold); spike.position.set(Math.cos(a) * 0.38, 0.34, Math.sin(a) * 0.38); crown.add(spike);
     crown.add(blob(vinyl(i % 2 ? PINK : ACID), 0.055, 0.055, 0.055, Math.cos(a) * 0.38, 0.52, Math.sin(a) * 0.38, true));
   }
-  crown.position.set(-0.04, HEAD_R * 0.84, 0); crown.rotation.z = 0.12;
+  crown.position.set(-0.04, HR * 0.84, 0); crown.rotation.z = 0.12;
   outfits.crown = crown;
 
   // Pool party: dive mask, snorkel and a striped swim ring round the middle.
@@ -223,10 +269,10 @@ function makeOutfits(head) {
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x7fe9ff, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.55 });
   for (const s of [1, -1]) {
     const d = eyeDir(s), out = d.clone().multiplyScalar(3);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 10, 32), vinyl(ACID)); rim.position.copy(d).multiplyScalar(HEAD_R * 1.04); rim.lookAt(out); pool.add(rim);
-    const lens = new THREE.Mesh(sphere(), glass); lens.scale.set(0.24, 0.24, 0.05); lens.position.copy(d).multiplyScalar(HEAD_R * 1.04); lens.lookAt(out); pool.add(lens);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.06, 10, 32), vinyl(ACID)); rim.position.copy(d).multiplyScalar(HR * 1.03); rim.lookAt(out); pool.add(rim);
+    const lens = new THREE.Mesh(sphere(), glass); lens.scale.set(0.32, 0.32, 0.05); lens.position.copy(d).multiplyScalar(HR * 1.03); lens.lookAt(out); pool.add(lens);
   }
-  pool.add(blob(vinyl(ACID), 0.07, 0.07, 0.24, HEAD_R * 1.0, HEAD_R * 0.3, 0));
+  pool.add(blob(vinyl(ACID), 0.07, 0.07, 0.24, HR * 1.0, HR * 0.3, 0));
   const pipe = new THREE.CatmullRomCurve3([[0.66, -0.16, 0.6], [0.44, 0.08, 0.84], [0.2, 0.55, 0.86], [0.12, 1.02, 0.8], [0.1, 1.36, 0.76]].map((p) => new THREE.Vector3(...p)));
   pool.add(new THREE.Mesh(new THREE.TubeGeometry(pipe, 40, 0.07, 10), vinyl(ACID)));
   pool.add(blob(black, 0.1, 0.1, 0.1, 0.66, -0.16, 0.6));
@@ -246,7 +292,7 @@ function makeOutfits(head) {
   RAINBOW.forEach((col, i) => {
     const a = (40 - i * 24) * Math.PI / 180, d = new THREE.Vector3(Math.sin(a), Math.cos(a), 0);
     const fin = along(new THREE.Mesh(new THREE.ConeGeometry(0.2, tall[i], 16), vinyl(col)), d);
-    fin.scale.set(1, 1, 0.5); fin.position.copy(d).multiplyScalar(HEAD_R * 0.93 + tall[i] / 2 - 0.04); pride.add(fin);
+    fin.scale.set(1, 1, 0.5); fin.position.copy(d).multiplyScalar(HR * 0.93 + tall[i] / 2 - 0.04); pride.add(fin);
   });
   {
     // The garland lies on the shoulders: a ring of skin points round the neck, seen from the body's middle.
@@ -268,11 +314,11 @@ function makeOutfits(head) {
   const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.035, 32, 1, false, 0, Math.PI), black); visor.position.set(0.0, 0.03, 0); visor.rotation.z = -0.26; cap.add(visor);
   const chain = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.028, 8, 32, Math.PI * 0.8), gold); chain.rotation.set(Math.PI / 2, 0, -Math.PI * 0.4); chain.position.y = 0.1; cap.add(chain);
   cap.add(blob(gold, 0.07, 0.07, 0.04, 0.6, 0.27, 0, true));
-  cap.position.set(-0.04, HEAD_R * 0.8, 0); cap.rotation.z = 0.06; dark.add(cap);
+  cap.position.set(-0.04, HR * 0.8, 0); cap.rotation.z = 0.06; dark.add(cap);
   {
     const body = onBody(dark), f = new THREE.Vector3(1, 0.12, 0).normalize();
     for (const s of [1, -1]) {
-      const u = new THREE.Vector3(0, Math.sin(0.72) , Math.cos(0.72) * s), dirs = [];
+      const u = new THREE.Vector3(0, Math.sin(0.58), Math.cos(0.58) * s), dirs = [];
       for (let i = 0; i < 40; i++) { const t = (i / 40) * Math.PI * 2; dirs.push(f.clone().multiplyScalar(Math.cos(t)).addScaledVector(u, Math.sin(t))); }
       body.add(strap(dirs, leather, { r: 0.075, off: 0.04, closed: true }));
     }
@@ -280,6 +326,10 @@ function makeOutfits(head) {
     oring.position.copy(chest).addScaledVector(f, 0.1); oring.lookAt(chest.clone().addScaledVector(f, 3)); body.add(oring);
   }
   outfits.afterdark = dark;
+
+  // Classic: the yellow bath duck with an orange bill.
+  const classic = new THREE.Group(); classic.userData.skin = duckMat(YELLOW);
+  outfits.classic = classic;
 
   // Disco: the duck itself turns into a mirror ball.
   const discoFit = new THREE.Group(); discoFit.userData.skin = mirrorMat();
@@ -303,7 +353,7 @@ function makeOutfits(head) {
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.055 : 0.13; star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
     const badge = new THREE.Mesh(new THREE.ExtrudeGeometry(star, { depth: 0.03, bevelEnabled: false }), gold); badge.rotation.y = Math.PI / 2; badge.position.set(0.47, 0.2, 0); badge.scale.setScalar(1.25); cowboy.add(badge);
   }
-  cowboy.position.set(-0.04, HEAD_R * 0.66, 0); cowboy.rotation.z = 0.1;
+  cowboy.position.set(-0.04, HR * 0.66, 0); cowboy.rotation.z = 0.1;
   outfits.cowboy = cowboy;
 
   // Devil: horns and a pointed tail.
@@ -314,7 +364,7 @@ function makeOutfits(head) {
   for (const s of [1, -1]) {
     const d = new THREE.Vector3(0.02, 0.76, 0.65 * s).normalize();
     const horn = along(new THREE.Mesh(hornGeo, red), d); horn.rotateY(s * Math.PI / 2);
-    horn.scale.setScalar(1.3); horn.position.copy(d).multiplyScalar(HEAD_R * 0.9 + 0.34); devil.add(horn);
+    horn.scale.setScalar(1.3); horn.position.copy(d).multiplyScalar(HR * 0.9 + 0.34); devil.add(horn);
   }
   {
     const body = onBody(devil), root = skinAt(new THREE.Vector3(-1, 0.02, 0.38));
@@ -693,7 +743,7 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     const rad = lerp((portrait ? 13.5 : 10.2) - 1.2 * Math.sin(p * Math.PI), portrait ? 11.5 : 12.5, focus);
     const cy = lerp(lerp(2.5, 1.5, smooth(0, 0.5, p)) + lerp(0, 1.3, smooth(0.6, 1, p)), 2.6, focus) - pointer.sy * 0.25;
     camera.position.set(Math.sin(a) * rad, cy, Math.cos(a) * rad);
-    look.set(0, lerp(lerp(1.35, 2.3, smooth(0.6, 1, p)), 2.1, focus), 0); camera.lookAt(look);
+    look.set(0, lerp(lerp(portrait ? 2.45 : 1.35, 2.3, smooth(portrait ? 0 : 0.6, 1, p)), 2.2, focus), 0); camera.lookAt(look); // where the copy sits above the duck, aim at its face
     // Where the duck lands on screen. Where the copy runs full width, the stage is a gap in the page,
     // so the duck follows that gap as the page scrolls.
     let ox = view.x, oy = view.y;
