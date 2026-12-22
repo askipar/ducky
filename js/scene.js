@@ -488,8 +488,11 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
   envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12), new THREE.MeshBasicMaterial({ color: 0x9fdcf0, side: THREE.BackSide })));
   const panel = (col, x, y, z, s) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })); p.position.set(x, y, z); p.lookAt(0, 0, 0); envScene.add(p); };
   panel(0xffffff, 0, 16, 0, 22); panel(0xffffff, 12, 6, 10, 9); panel(0xff7fc0, -14, 2, 6, 10); panel(0x30d0ff, 0, -14, 0, 26);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(envScene, 0.03).texture; pmrem.dispose();
+  function bakeReflections() { const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(envScene, 0.03).texture; pmrem.dispose(); }
+  bakeReflections();
+  // iOS can drop the graphics context of a page left in the background. three.js uploads everything again
+  // when it comes back, except this baked texture, and without it the vinyl turns dark.
+  canvas.addEventListener('webglcontextrestored', bakeReflections);
 
   // Sky dome with a sun that sets as you scroll.
   const skyU = { uTop: { value: c3(0) }, uHorizon: { value: c3(0) }, uSun: { value: c3(0) }, uSunDir: { value: new THREE.Vector3(0, 1, 0) } };
@@ -624,18 +627,29 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
   const stageEl = document.querySelector('.dress-stage');
   const ray = new THREE.Raycaster(); const v2 = new THREE.Vector2(); const v3 = new THREE.Vector3(); const look = new THREE.Vector3();
 
+  // Phones: the canvas is as tall as the screen with the browser's toolbars hidden (100lvh), so it keeps its
+  // size when they slide in and out. The duck is framed for the height that shows with the toolbars out (100svh).
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100svh;visibility:hidden;pointer-events:none';
+  document.body.appendChild(probe);
+
+  let bufW = 0, bufH = 0, bufRatio = 0;
   function resize() {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
-    renderer.setSize(w, h, false); camera.aspect = w / h; portrait = w / h < 0.85 || w < 900; // the copy runs full width under 900px, so the duck goes underneath it
-    camera.fov = portrait ? 50 : 38;
+    const vis = Math.min(h, probe.offsetHeight || window.innerHeight);
+    // Setting the size wipes the canvas, so only do it when the size really changed.
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.75);
+    if (w !== bufW || h !== bufH || ratio !== bufRatio) { bufW = w; bufH = h; bufRatio = ratio; renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); }
+    camera.aspect = w / h; portrait = w / vis < 0.85 || w < 900; // the copy runs full width under 900px, so the duck goes underneath it
+    camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(portrait ? 25 : 19)) * h / vis));
     // Push the duck to the right on wide screens and down on phones, so the copy has room.
     if (portrait) {
       // Sit the duck in the gap between the hero buttons and the bottom of the screen.
       const cta = document.querySelector('.hero__cta');
-      const bottom = cta ? cta.getBoundingClientRect().bottom + window.scrollY : h * 0.7;
-      const centre = Math.min(0.83, Math.max(0.7, (bottom + h) / 2 / h + 0.02));
-      view.x = 0; view.y = -h * (centre - 0.47);
-    } else { view.x = -w * 0.2; view.y = -h * 0.03; }
+      const bottom = cta ? cta.getBoundingClientRect().bottom + window.scrollY : vis * 0.7;
+      const centre = Math.min(0.83, Math.max(0.7, (bottom + vis) / 2 / vis + 0.02));
+      view.x = 0; view.y = h / 2 - vis * (centre + 0.03);
+    } else { view.x = -w * 0.2; view.y = h / 2 - vis * 0.53; }
     view.w = w; view.h = h; view.sx = NaN; // makes the next frame set the view again
     camera.updateProjectionMatrix();
   }
@@ -685,10 +699,14 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
 
   function rain(n = 14) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.3, r = 2.5 + Math.random() * 6; drop(Math.cos(a) * r, Math.sin(a) * r, Math.random() * 1.6); } }
 
+  // One loop only. A hidden tab keeps its pending frame, so asking again on return without cancelling it
+  // would leave two loops running, then three, and the phone slows down with every app switch.
+  let raf = 0;
+  function startLoop() { cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); }
   function frame(now) {
     if (!running) return;
-    requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, Math.max(0, now - last) / 1000); last = now;
     time += dt * (reduced ? 0 : 1); // reduced motion: still water, the view only moves when you scroll or poke
     progress += (target - progress) * Math.min(1, dt * 4);
     pointer.sx += (pointer.x - pointer.sx) * Math.min(1, dt * 3); pointer.sy += (pointer.y - pointer.sy) * Math.min(1, dt * 3);
@@ -755,10 +773,10 @@ export function createScene(canvas, { reduced = false, onSqueak = () => {} } = {
     if (!ready) { ready = true; canvas.dispatchEvent(new Event('sceneready')); }
   }
 
-  resize(); requestAnimationFrame(frame);
+  resize(); startLoop();
   window.addEventListener('resize', resize);
-  document.addEventListener('visibilitychange', () => { const on = !document.hidden; if (on && !running) { running = true; last = performance.now(); requestAnimationFrame(frame); } else if (!on) running = false; });
-  if (!reduced) window.addEventListener('pointermove', (e) => { pointer.x = (e.clientX / window.innerWidth) * 2 - 1; pointer.y = (e.clientY / window.innerHeight) * 2 - 1; }, { passive: true });
+  document.addEventListener('visibilitychange', () => { const on = !document.hidden; if (on && !running) { running = true; last = performance.now(); startLoop(); } else if (!on) running = false; });
+  if (!reduced) window.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; /* a finger is scrolling, not looking around */ pointer.x = (e.clientX / window.innerWidth) * 2 - 1; pointer.y = (e.clientY / window.innerHeight) * 2 - 1; }, { passive: true });
 
   return { setProgress: (v) => { target = clamp01(v); }, setFocus: (on) => { focusTarget = on ? 1 : 0; }, setOutfit, poke, rain, resize,
     // For tests: how many pairs of floaters still overlap, and by how much at worst.

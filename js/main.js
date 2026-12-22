@@ -51,7 +51,7 @@ let stageOn = false; // true while the dress-up stage is on screen: the camera m
 const canvas = $('#scene');
 function noWebgl() { root.classList.add('no-webgl'); document.body.classList.add('no-webgl'); loadTo(1); }
 function hasWebgl() {
-  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
+  try { const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return false; const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); /* free it: iOS allows few at once */ return true; } catch (e) { return false; }
 }
 if (!hasWebgl()) noWebgl();
 else {
@@ -67,11 +67,13 @@ function progress() {
   return max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
 }
 const clock = $('#clock'), nav = $('#nav');
+// Only these two read --p. Setting it on the root would restyle the whole page on every scroll frame.
+const progressEls = $$('.bar, .clock__dial');
 function onScroll() {
   const p = progress();
   // Past the top, the nav becomes a solid bar so the page never scrolls through the logo and buttons.
   if (nav) nav.classList.toggle('is-stuck', window.scrollY > 60);
-  root.style.setProperty('--p', p.toFixed(4));
+  progressEls.forEach((el) => el.style.setProperty('--p', p.toFixed(4)));
   if (scene) scene.setProgress(p);
   // A double day: the scroll runs from 3 PM, through the day party, to the club night's 4 AM close.
   const mins = Math.round((15 * 60 + p * 13 * 60) / 5) * 5;
@@ -112,7 +114,7 @@ function squeak(pitch = 1) {
   if (!soundOn) return;
   try {
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    audio = audio || new AC(); if (audio.state === 'suspended') audio.resume();
+    audio = audio || new AC(); if (audio.state !== 'running') audio.resume(); // iOS also has 'interrupted', after a call or an app switch
     const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
     o.type = 'sawtooth';
     o.frequency.setValueAtTime(520 * pitch, t);
@@ -125,9 +127,10 @@ function squeak(pitch = 1) {
   } catch (e) { /* sound is a nice-to-have */ }
 }
 
-// Poke: a click on empty space goes through to the pool.
+// Poke: a click on empty space goes through to the pool. The listener sits on .page, not document: iOS Safari
+// sends no click for a tap on plain content when the only listener is on body or document.
 const hint = $('#hint');
-document.addEventListener('click', (e) => {
+$('.page').addEventListener('click', (e) => {
   if (!scene || e.target.closest('a, button, input, label, form, .panel, .card, .edition, .nav, .clock, .label, .loader')) return;
   const hit = scene.poke(e.clientX, e.clientY);
   if (hit && hint) hint.textContent = hit === 'duck' ? 'Quack. Now try the water.' : 'Splash. Type "quack" for more.';
@@ -144,6 +147,7 @@ window.addEventListener('keydown', (e) => {
 // Card tilt
 if (!reduced) for (const card of $$('[data-tilt]')) {
   card.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return; // a finger scrolling past should not tip the cards
     const r = card.getBoundingClientRect();
     card.style.setProperty('--rx', (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3));
     card.style.setProperty('--ry', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
