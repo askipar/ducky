@@ -8,6 +8,8 @@
 		// The repository root is the site. `.assetsignore` lists what is not uploaded.
 		"directory": "."
 	},
+	// Lets Cloudflare build a preview link for every branch and pull request. It may stay empty.
+	"previews": {},
 	// Cloudflare creates the DNS records and certificates for these on deploy.
 	"routes": [
 		{ "pattern": "duckies.party", "custom_domain": true },
