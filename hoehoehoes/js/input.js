@@ -1,21 +1,22 @@
-// What moves the springs: the motion sensor (shake and tilt), fingers and the mouse dragging, taps and arrow keys.
+// What moves him: fingers and the mouse that take hold of his flesh, taps, arrow keys, and the phone's motion sensor (shake
+// and tilt).
 import * as THREE from "../vendor/three/build/three.module.js";
-import { drive, laugh, mass, nudge, springs } from "./physics.js";
-import { metresPerPixel, onScreen } from "./stage.js";
+import { drive, laugh, nudge, touch, twitch } from "./physics.js";
+import { camera, metresPerPixel } from "./stage.js";
 
 const SHAKE_GAIN = 1.5, TILT_GAIN = 0.35, GRAVITY_BLEND = 0.04, GRAVITY = 9.81;
 // A drag that starts beside him, or on something that does not wobble, shakes all of him by this share.
 const SHAKE_ALL = 0.45;
-// A tap is short and stays put; a tap on the belly makes him laugh.
-const TAP_MS = 260, TAP_PX = 8, KEY_PUSH = 0.075;
-const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+// A tap is short and stays put. On the belly it makes him laugh, on the chest that side twitches.
+const TAP_MS = 260, TAP_PX = 8, TICKLES = /^(belly|navel|under)/, TWITCHES = /^(pec|tip|inner|outer)/;
+const KEY_PUSH = 0.075, KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 // Android reports the reaction to gravity (+9.81 on the axis pointing up); iOS reports the opposite sign.
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
 // Read by the debug readout and by the bells.
 export const sensor = { raw: 0, good: 0, permission: "not needed", felt: new THREE.Vector3() };
 
-const felt = sensor.felt, gravity = new THREE.Vector3(), point = new THREE.Vector3(), spot = new THREE.Vector2();
+const felt = sensor.felt, gravity = new THREE.Vector3();
 
 // ?pull=x,y,z holds a constant acceleration, to check a pose where there is no sensor.
 const pull = new URLSearchParams(location.search).get("pull");
@@ -47,44 +48,43 @@ addEventListener("click", (e) => {
   }
 });
 
-// Each finger holds the part it landed on, so two fingers move two parts independently.
-const held = new Map();
+// Each finger holds the flesh it landed on, so two fingers pull at two places.
+const hands = new Map(), caster = new THREE.Raycaster(), spot = new THREE.Vector2();
 
-// The mass whose reach the point is deepest inside, or null.
-function springAt(x, y) {
-  let best = null, depth = 1;
-  for (const s of springs) {
-    onScreen(s.bone.getWorldPosition(point), spot);
-    // what hangs is held by its lower end, not by the bone it swings from
-    if (s.type.hangs) spot.y += (s === mass.chin ? 0.12 : 0.09) / metresPerPixel;
-    if (s === mass.bobble) spot.x += 0.12 / metresPerPixel;
-    if (s === mass.head) spot.y -= 0.12 / metresPerPixel;
-    const d = Math.hypot(spot.x - x, spot.y - y) * metresPerPixel / s.type.grab;
-    if (d < depth) [best, depth] = [s, d];
-  }
-  return best;
+function letGo(id) {
+  const hand = hands.get(id);
+  hand?.hold?.let();
+  hands.delete(id);
+  return hand;
 }
 
 addEventListener("pointerdown", (e) => {
-  if (e.target.closest?.("button, a, dialog")) return;
-  held.set(e.pointerId, { spring: springAt(e.clientX, e.clientY), x: e.clientX, y: e.clientY,
-                          fromX: e.clientX, fromY: e.clientY, at: e.timeStamp });
+  if (e.button !== 0 || e.target.closest?.("button, a, dialog")) return;
+  letGo(e.pointerId);
+  caster.setFromCamera(spot.set(2 * e.clientX / innerWidth - 1, 1 - 2 * e.clientY / innerHeight), camera);
+  hands.set(e.pointerId, { hold: touch(caster.ray), fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, at: e.timeStamp, far: 0 });
 });
-addEventListener("pointerup", (e) => {
-  const grip = held.get(e.pointerId);
-  held.delete(e.pointerId);
-  if (!grip || (grip.spring !== mass.belly && grip.spring !== mass.under) || e.timeStamp - grip.at > TAP_MS) return;
-  if (Math.hypot(e.clientX - grip.fromX, e.clientY - grip.fromY) < TAP_PX) laugh();
-});
-addEventListener("pointercancel", (e) => held.delete(e.pointerId));
+
 addEventListener("pointermove", (e) => {
-  const grip = held.get(e.pointerId);
-  if (!grip) return;
-  const share = metresPerPixel * (grip.spring ? 1 : SHAKE_ALL);
-  nudge(grip.spring, (e.clientX - grip.x) * share, (grip.y - e.clientY) * share);
-  grip.x = e.clientX;
-  grip.y = e.clientY;
+  const hand = hands.get(e.pointerId);
+  if (!hand) return;
+  // a button let go where the page could not see it
+  if (e.buttons === 0) return void letGo(e.pointerId);
+  const { clientX: x, clientY: y } = e;
+  hand.far = Math.max(hand.far, Math.hypot(x - hand.fromX, y - hand.fromY));
+  if (hand.hold) hand.hold.pull((x - hand.fromX) * metresPerPixel, (hand.fromY - y) * metresPerPixel);
+  else nudge(null, (x - hand.x) * metresPerPixel * SHAKE_ALL, (hand.y - y) * metresPerPixel * SHAKE_ALL);
+  [hand.x, hand.y] = [x, y];
 });
+
+addEventListener("pointerup", (e) => {
+  const hand = letGo(e.pointerId);
+  if (!hand?.hold || hand.far > TAP_PX || e.timeStamp - hand.at > TAP_MS) return;
+  if (TICKLES.test(hand.hold.name)) laugh();
+  else if (TWITCHES.test(hand.hold.name)) twitch(hand.hold.place.x > 0 ? 1 : -1);
+});
+addEventListener("pointercancel", (e) => letGo(e.pointerId));
+addEventListener("blur", () => [...hands.keys()].forEach(letGo));
 
 addEventListener("keydown", (e) => {
   const push = KEYS[e.key];

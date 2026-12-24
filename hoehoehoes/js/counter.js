@@ -6,7 +6,7 @@
 // later. Where there are no shared totals they count this page's own from zero.
 // To try it with totals, run npx wrangler dev --local-protocol https in that repository.
 const TOTALS = "api/totals";
-const SEND_MS = 5000, REFRESH_MS = 20000, REST_MS = 120000, TIMEOUT_MS = 10000;
+const SEND_MS = 5000, REFRESH_MS = 10000, REST_MS = 120000, TIMEOUT_MS = 10000;
 const MAX_NEW = 200; // the most of one kind that worker.js takes at once
 const ROLL_MS = 300, FADE_MS = 600, DIGITS_BELOW = 1e7;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");

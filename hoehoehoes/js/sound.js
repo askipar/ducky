@@ -1,142 +1,264 @@
-// Every sound is worked out here, sample by sample: the boink, the jingle bells and the laugh.
+// What is heard. Nothing sounds until the visitor presses the sound button. Then every sound is worked out on the spot
+// (voice.js, waves.js), a little at a time between two pictures, so that he goes on moving, and played in one small wooden
+// room (echo.js) through one gentle limiter. All of this may be called at any time: with the sound off, or for a sound that
+// is not worked out yet, nothing happens.
+//
+//   playBoink(speed, where)   something soft is struck or meets something soft: how fast, in metres a second, and on what,
+//                             from high to low "chest", "thigh" or "belly"
+//   playSlap(speed)           the belly comes down on belt and thighs
+//   ringBell(speed, side)     the loose ball knocks against its bell: side 1 his left, -1 his right
+//   playLaugh()               ho ho ho, in time with LAUGH of physics.js
+//
+// For the toys:
+//   play(name, options)       one of SOUNDS below, or one of your own. Options, all optional: gain (1); rate (1), how much
+//                             faster and higher; hz, the pitch to play it at instead, for sounds that have one; pan, -1 the
+//                             viewer's left to 1 the right; at, when, by now(); take, which version, else any; fade, seconds
+//                             to come in. Returns null if it cannot be heard, else { set, stop }: set({ gain, rate, pan },
+//                             seconds) goes there smoothly, stop(seconds) fades it out. Sounds that go round play on until
+//                             they are stopped.
+//   addSound(name, sound)     a sound of your own, described as in SOUNDS; make is a generator function, see signal.js
+//   prepare(...names)         has sounds worked out ahead, so that the first one is not missed
+//   now()                     the sound's clock in seconds, which keeps better time than the page's: for beats, give play an
+//                             `at` a tenth of a second or so ahead
+//   slow(pace, seconds)       slows and deepens everything that sounds and will sound: 1 as it is, 0.25 for slow motion
+//   onSound(fn)               fn(on) when the button turns the sound on or off, and at once if it is on
+//   mixer()                   { context, input } for nodes of your own: what goes into input gets the room and the limiter.
+//                             null while the sound is off
+import { echoes } from "./echo.js";
 import { LAUGH } from "./physics.js";
+import { hoHoHo, say } from "./voice.js";
+import { boink, chime, pop, rain, shake, shutter, sleighBell, slap, snow, thump, thunder, whoosh, wind } from "./waves.js";
 
-const TAU = 2 * Math.PI, BOINK_GAP = 0.10, BELL_GAP = 0.045;
-const BOINK_HZ = 192, FULL_HIT = 1.1, FULL_STRIKE = 1.4;
-// The laugh: a deep voice falling a little on every ho. Pitch in Hz, and the resonances of an "o" in a big chest, as
-// centre and width in Hz.
-const VOICE_HZ = [132, 96], VOWEL = [[425, 70], [760, 85], [2300, 150], [3050, 210], [3900, 280]];
-const HO_SECONDS = 0.27, LAST_HO_SECONDS = 0.52, BREATH_SECONDS = 0.075;
+// The sounds: make(rate, take) works one out, once for each of takes, which are different versions of it. hz: the pitch it
+// is made at. Most have nothing above 12 kHz and are made at half the usual rate; fine ones are not. round: it goes round
+// and round.
+const SOUNDS = new Map(Object.entries({
+  laugh: { make: (rate, take) => hoHoHo(rate, LAUGH, take), takes: [1, 2, 3, 4] },
+  // soft, middling and hard ones, which playBoink, playSlap and ringBell choose from
+  chest: { make: boink, takes: [{ hz: 122, hard: 0.3 }, { hz: 128, hard: 0.65 }, { hz: 135, hard: 1 }] },
+  belly: { make: boink, takes: [{ hz: 84, hard: 0.3 }, { hz: 90, hard: 0.65 }, { hz: 97, hard: 1 }] },
+  slap: { make: slap, takes: [{ hard: 0.3, take: 1 }, { hard: 0.65, take: 2 }, { hard: 1, take: 3 }] },
+  bell_left: { make: sleighBell, takes: [0.2, 0.55, 1].map((hard) => ({ bell: 0, hard })), fine: true },
+  bell_right: { make: sleighBell, takes: [0.2, 0.55, 1].map((hard) => ({ bell: 1, hard })), fine: true },
+  // to play tunes on
+  boink: { make: boink, takes: [{ hz: 110, hard: 0.7 }], hz: 110 },
+  chime: { make: chime, takes: [{ hz: 1046.5 }], hz: 1046.5, fine: true },
+  ho: { make: (rate, take) => say(rate, "ho", take), takes: [1], hz: 110 },
+  // to keep time with
+  thump: { make: thump, takes: [{}] },
+  shake: { make: shake, takes: [{ take: 1 }, { take: 2 }, { take: 3 }], fine: true },
+  // what he says
+  oof: { make: (rate, take) => say(rate, "oof", take), takes: [1, 2] },
+  ooh: { make: (rate, take) => say(rate, "ooh", take), takes: [1] },
+  hey: { make: (rate, take) => say(rate, "hey", take), takes: [1, 2] },
+  mmm: { make: (rate, take) => say(rate, "mmm", take), takes: [1] },
+  brr: { make: (rate, take) => say(rate, "brr", take), takes: [1] },
+  phew: { make: (rate, take) => say(rate, "phew", take), takes: [1] },
+  // the world
+  whoosh: { make: whoosh, takes: [{}] },
+  pop: { make: pop, takes: [{}], hz: 420 },
+  shutter: { make: shutter, takes: [{}], fine: true },
+  snow: { make: snow, takes: [{ take: 1 }, { take: 2 }, { take: 3 }] },
+  thunder: { make: thunder, takes: [{ take: 8 }, { take: 5 }, { take: 13 }] },
+  wind: { make: wind, takes: [{}], round: true },
+  rain: { make: rain, takes: [{}], round: true, fine: true },
+}));
+// Worked out as soon as the sound is on, in this order.
+const FIRST = [["chest", 1], ["bell_left", 1], ["bell_right", 1], ["laugh", 0], ["slap", 1], ["belly", 1], ["chest"], ["belly"], ["slap"], ["bell_left"], ["bell_right"], ["laugh"]];
+
+const HALF_RATE = 24000, SLICE_MS = 4, REST_MS = 7;
+// How much of the room is heard; how loud all of it is; seconds to turn it on and off without a click.
+const ROOM = 0.34, LOUD = 0.85, TURN_S = 0.04;
+// The speeds that count as the hardest boink, slap and knock, in metres a second, and the shortest time between two.
+const FULL = { boink: 1.7, slap: 2.0, knock: 0.7 }, GAP = { boink: 0.10, slap: 0.16, knock: 0.028 };
+
 const button = document.getElementById("sound");
-let context, spring, bells, laughter, nextBoink, nextBell;
+const alive = new Set(), waiting = [], listeners = [], next = {};
+let context = null, input = null, master = null, on = false, pace = 1, busy = false;
 
-function sample(seconds, wave) {
-  const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, Math.ceil(rate * seconds), rate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i++) {
-    const t = i / rate;
-    data[i] = wave(t) * Math.min(1, t / 0.002, (seconds - t) / 0.012);
+export const now = () => context?.currentTime ?? 0;
+export const mixer = () => (on ? { context, input } : null);
+const audible = () => on && context.state === "running" && !document.hidden;
+
+export function onSound(fn) {
+  listeners.push(fn);
+  if (on) fn(true);
+}
+
+export function addSound(name, sound) {
+  SOUNDS.set(name, { takes: [{}], ...sound });
+}
+
+// ---- working the sounds out
+
+export function prepare(...names) {
+  for (const name of names) SOUNDS.get(name)?.takes.forEach((_, take) => want(name, take));
+}
+
+// Puts one version of a sound on the list of what is to be worked out, at its head if somebody is waiting for it.
+function want(name, take, soon = false) {
+  const sound = SOUNDS.get(name), made = (sound.made ??= []);
+  if (!made[take]) {
+    made[take] = "waiting";
+    waiting.push({ sound, take, start: () => sound.make(rateOf(sound), sound.takes[take]), done: (data) => { made[take] = bufferOf(rateOf(sound), data); } });
   }
+  if (soon) waiting.sort((a, b) => (b.sound === sound && b.take === take) - (a.sound === sound && a.take === take));
+  if (on && !busy) work();
+}
+
+const rateOf = (sound) => (sound.fine ? context.sampleRate : HALF_RATE);
+
+function bufferOf(sampleRate, ...channels) {
+  const buffer = new AudioBuffer({ length: channels[0].length, sampleRate, numberOfChannels: channels.length });
+  channels.forEach((data, k) => buffer.copyToChannel(data, k));
   return buffer;
 }
 
-function rubber() {
-  const step = TAU / context.sampleRate;
-  let body = 0, twang = 0;
-  return sample(0.54, (t) => {
-    const bounce = Math.cos(TAU * (7 * t + 4 * t * t) + 1.25) * Math.exp(-6.1 * t);
-    const rise = 1 - Math.exp(-17 * t);
-    const hz = BOINK_HZ - 62 * (1 - rise) + 88 * bounce;
-    body += step * hz;
-    twang += step * (2.28 * hz + 230 * bounce);
-    // Bring in the brighter tone on the rebound to keep the contact soft.
-    const note = 0.85 * Math.sin(body + 0.35 * Math.sin(body)) + 0.41 * rise * Math.sin(twang);
-    return note * (1 - Math.exp(-163 * t)) * Math.exp(-5.2 * t);
-  });
-}
-
-// A small sleigh bell: a cluster of high, uneven partials that die fast, brightest at the strike.
-function sleighBell(hz) {
-  const partials = [[1, 1, 11], [1.007, 0.6, 12], [1.48, 0.5, 17], [2.09, 0.62, 21], [2.56, 0.34, 27], [3.21, 0.2, 36]];
-  return sample(0.42, (t) => partials.reduce((sum, [ratio, gain, decay]) =>
-    sum + gain * Math.sin(TAU * hz * ratio * t) * Math.exp(-decay * t), 0) * 0.4);
-}
-
-// A voice as a source and a filter: a pulse train and some breath, sent through the resonances of the vowel.
-export function sing(rate) {
-  const seconds = LAUGH.at(-1)[0] + LAST_HO_SECONDS + 0.25, data = new Float32Array(Math.ceil(rate * seconds));
-  const memory = VOWEL.map(() => [0, 0]), last = LAUGH.length - 1;
-  let phase = 0, seed = 7, peak = 0, hush = 0;
-  for (let i = 0; i < data.length; i++) {
-    const t = i / rate;
-    let voice = 0, breath = 0, open = 1;
-    LAUGH.forEach(([at, hard], k) => {
-      const start = at + BREATH_SECONDS, long = k === last ? LAST_HO_SECONDS : HO_SECONDS, u = (t - start) / long;
-      const puff = (t - at) / BREATH_SECONDS;
-      if (puff > 0 && puff < 1.6) breath += hard * Math.sin(Math.PI * Math.min(1, puff / 1.6)) ** 2;
-      if (u <= 0 || u >= 1) return;
-      const loud = hard * Math.min(1, u * long / 0.022) * (1 - u) ** 0.7;
-      const hz = (VOICE_HZ[0] - 5 * k + (VOICE_HZ[1] - VOICE_HZ[0]) * u ** 0.7) * (1 + 0.012 * Math.sin(TAU * 6.1 * t));
-      phase = (phase + hz / rate) % 1;
-      // the folds open slowly and snap shut
-      const pulse = phase < 0.62 ? 3 * (phase / 0.62) ** 2 - 2 * (phase / 0.62) ** 3 : phase < 0.78 ? 1 - ((phase - 0.62) / 0.16) ** 2 : 0;
-      voice += loud * pulse;
-      breath += 0.05 * loud;
-      open = 1.08 - 0.16 * u;
-    });
-    seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
-    hush += ((seed / 2147483648) - hush) * 0.55;
-    // what leaves the mouth is the change in the flow, not the flow
-    let x = voice + 0.10 * breath * hush;
-    VOWEL.forEach(([centre, width], k) => {
-      const c = -Math.exp(-TAU * width / rate), b = 2 * Math.exp(-Math.PI * width / rate) * Math.cos(TAU * centre * open / rate);
-      const y = (1 - b - c) * x + b * memory[k][0] + c * memory[k][1];
-      memory[k][1] = memory[k][0];
-      x = memory[k][0] = y;
-    });
-    data[i] = x;
+function work() {
+  const until = performance.now() + SLICE_MS;
+  while (waiting.length && performance.now() < until) {
+    const job = waiting[0], { done, value } = (job.steps ??= job.start()).next();
+    if (!done) continue;
+    waiting.shift();
+    job.done(value);
   }
-  for (let i = data.length - 1; i > 0; i--) data[i] -= 0.985 * data[i - 1];
-  for (const v of data) peak = Math.max(peak, Math.abs(v));
-  return data.map((v) => v / peak);
+  busy = on && waiting.length > 0;
+  if (busy) setTimeout(work, REST_MS);
 }
 
-function play(buffer, gain, variation, pan = 0) {
-  const voice = context.createBufferSource(), level = context.createGain();
-  voice.buffer = buffer;
-  voice.playbackRate.value = 1 + (Math.random() - 0.5) * variation;
-  level.gain.value = gain;
-  voice.connect(level).connect(context.destination);
-  voice.start();
+// ---- playing them
+
+export function play(name, { gain = 1, rate = 1, hz = 0, pan = 0, at = 0, take = null, fade = 0 } = {}) {
+  const sound = SOUNDS.get(name);
+  if (!sound || !audible()) return null;
+  const version = take ?? pick(sound), buffer = sound.made?.[version];
+  if (!(buffer instanceof AudioBuffer)) {
+    want(name, version, true);
+    return null;
+  }
+  const source = new AudioBufferSourceNode(context, { buffer, loop: Boolean(sound.round) }), level = new GainNode(context, { gain: fade ? 0 : gain });
+  const place = new StereoPannerNode(context, { pan }), start = Math.max(at, context.currentTime);
+  const voice = { source, rate: hz ? hz / sound.hz : rate };
+  source.playbackRate.value = voice.rate * pace;
+  if (fade) level.gain.setTargetAtTime(gain, start, fade / 3);
+  source.connect(level).connect(place).connect(input);
+  source.start(start);
+  alive.add(voice);
+  source.onended = () => {
+    alive.delete(voice);
+    place.disconnect();
+  };
+  const glide = (param, value, seconds) => param.setTargetAtTime(value, context.currentTime, Math.max(0.004, seconds / 3));
+  return {
+    set(to, seconds = 0.06) {
+      if (to.gain !== undefined) glide(level.gain, to.gain, seconds);
+      if (to.pan !== undefined) glide(place.pan, to.pan, seconds);
+      if (to.rate !== undefined) glide(source.playbackRate, (voice.rate = to.rate) * pace, seconds);
+    },
+    stop(seconds = 0.06) {
+      glide(level.gain, 0, seconds);
+      source.stop(context.currentTime + 2 * seconds + 0.02);
+    },
+  };
 }
 
-const silent = () => context?.state !== "running" || document.hidden;
-
-export function playBoink(speed) {
-  if (silent() || context.currentTime < nextBoink) return;
-  nextBoink = context.currentTime + BOINK_GAP;
-  play(spring, 0.10 + 0.22 * Math.min(1, speed / FULL_HIT), 0.12);
+// Any version that is ready, but not the same twice running.
+function pick(sound) {
+  const ready = sound.takes.map((_, k) => k).filter((k) => sound.made?.[k] instanceof AudioBuffer);
+  const others = ready.length > 1 ? ready.filter((k) => k !== sound.last) : ready;
+  return (sound.last = others[Math.floor(Math.random() * others.length)] ?? 0);
 }
 
-export function ringBell(strike) {
-  if (silent() || context.currentTime < nextBell) return;
-  nextBell = context.currentTime + BELL_GAP;
-  const hard = Math.min(1, strike / FULL_STRIKE);
-  play(bells[Math.floor(Math.random() * bells.length)], 0.012 + 0.07 * hard * hard, 0.05);
+export function slow(to, seconds = 0.15) {
+  pace = to;
+  for (const { source, rate } of alive) source.playbackRate.setTargetAtTime(rate * pace, context.currentTime, Math.max(0.004, seconds / 3));
+}
+
+// True if enough time has passed since the last sound of this kind, and then counts from now.
+function free(kind, key = kind) {
+  if (!audible() || context.currentTime < (next[key] ?? 0)) return false;
+  next[key] = context.currentTime + GAP[kind];
+  return true;
+}
+
+const share = (speed, full) => Math.min(1, Math.max(0, speed / full));
+const step = (hard) => (hard < 0.36 ? 0 : hard < 0.72 ? 1 : 2);
+const about = (spread) => 1 + spread * (Math.random() * 2 - 1);
+
+export function playBoink(speed, where = "chest") {
+  if (!free("boink")) return;
+  const hard = share(speed, FULL.boink), thigh = where === "thigh";
+  play(where === "chest" ? "chest" : "belly", { take: step(hard), gain: 0.20 + 0.50 * hard, rate: about(0.03) * (thigh ? 1.18 : 1) });
+}
+
+export function playSlap(speed) {
+  if (!free("slap")) return;
+  const hard = share(speed, FULL.slap);
+  play("slap", { take: step(hard), gain: 0.16 + 0.54 * hard, rate: about(0.05) });
+}
+
+export function ringBell(speed, side = 1) {
+  if (!free("knock", side)) return;
+  const hard = share(speed, FULL.knock);
+  play(side > 0 ? "bell_left" : "bell_right", { take: step(hard), gain: 0.05 + 0.24 * hard ** 1.2, rate: about(0.004), pan: 0.35 * side });
 }
 
 export function playLaugh() {
-  if (silent()) return;
-  play(laughter, 0.42, 0.05);
+  play("laugh", { gain: 0.95, rate: about(0.015) });
 }
 
-function mute() {
-  context?.close().catch(() => {});
-  context = null;
-  button.setAttribute("aria-pressed", "false");
-  button.title = "Turn sound on";
-}
+// ---- the room, the limiter and the button
 
-button.hidden = !window.AudioContext;
-button.addEventListener("click", () => {
-  if (context) return mute();
-  try {
-    const audio = new AudioContext();
-    context = audio;
-    audio.resume().catch(() => { if (context === audio) mute(); });
-    spring ??= rubber();
-    bells ??= [3150, 3480, 3890].map(sleighBell);
-    if (!laughter) {
-      const data = sing(audio.sampleRate);
-      laughter = audio.createBuffer(1, data.length, audio.sampleRate);
-      laughter.copyToChannel(data, 0);
-    }
-    nextBoink = nextBell = 0;
-    button.setAttribute("aria-pressed", "true");
-    button.title = "Mute sound";
-  } catch {
-    mute();
-    button.hidden = true;
+function open() {
+  context = new AudioContext({ latencyHint: "interactive" });
+  input = new GainNode(context);
+  master = new GainNode(context, { gain: 0 });
+  const room = new ConvolverNode(context, { disableNormalization: true }), wet = new GainNode(context, { gain: ROOM });
+  // it turns down what is too loud before anyone notices, and what still gets past it is rounded off, not cut
+  const limiter = new DynamicsCompressorNode(context, { threshold: -9, knee: 9, ratio: 10, attack: 0.003, release: 0.18 });
+  const curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i - 512) / 256));
+  const half = new GainNode(context, { gain: 0.5 }), rounded = new WaveShaperNode(context, { curve, oversample: "2x" });
+  input.connect(limiter);
+  input.connect(room).connect(wet).connect(limiter);
+  limiter.connect(half).connect(rounded).connect(master).connect(context.destination);
+  waiting.unshift({ start: () => echoes(context.sampleRate), done: (sides) => { room.buffer = bufferOf(context.sampleRate, ...sides); } });
+  for (const [name, take] of FIRST) {
+    if (take === undefined) prepare(name);
+    else want(name, take);
   }
+}
+
+function turn(to) {
+  on = to;
+  button.setAttribute("aria-pressed", String(on));
+  button.title = on ? "Mute sound" : "Turn sound on";
+  master.gain.cancelScheduledValues(0);
+  master.gain.setTargetAtTime(on ? LOUD : 0, context.currentTime, TURN_S / 3);
+  if (on) {
+    context.resume().catch(() => turn(false));
+    if (!busy) work();
+  } else {
+    setTimeout(() => !on && context.suspend(), 3000 * TURN_S);
+  }
+  for (const fn of listeners) fn(on);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!on) return;
+  if (document.hidden) context.suspend();
+  else context.resume();
 });
+
+if (button) {
+  button.hidden = !window.AudioContext;
+  button.addEventListener("click", () => {
+    try {
+      if (!context) open();
+      turn(!on);
+    } catch (error) {
+      console.warn("no sound:", error);
+      on = false;
+      button.hidden = true;
+    }
+  });
+}

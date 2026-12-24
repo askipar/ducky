@@ -1,169 +1,386 @@
-// Materials for skin, beard, cloth, fur, leather, brass and glass: standard three.js materials with detail code added.
+// What everything but the hair is made of. materialFor(mesh, files) gives a mesh its material by the name of its part.
+//
+// The soft light on him is baked at rest (model/mooboink/light.py) and corrected as he moves: times what the lamps give a
+// surface that faces as it does now, over what they gave it at rest. What shines is worked out live from the softboxes and
+// the picture of the room. Everything is in the units of studio.py and goes through the same film as the photographs.
+//
+// shading.level (stage.js) says how much work goes into a pixel: 0 all of it; 1 without what only shows close up and with
+// a coarser shade; 2, for the slowest devices, no moving shade and every lamp a ball of light.
 import * as THREE from "../vendor/three/build/three.module.js";
-import { OFF, fade } from "./stage.js";
+import { GLOSS_CODE, LAMP_CODE, lamps } from "./lamps.js";
+import { SHADE_CODE, hangShade, shade, throwsShade } from "./shade.js";
+import { dress, shading } from "./stage.js";
 
-const LOOK = {
-  skin: { color: 0xe6d3cc, roughness: 0.46, sheen: 0.20, sheenColor: 0xffc6a7, sheenRoughness: 0.6 },
-  beard: { color: 0xb9b1a8, roughness: 0.9 },
-  cloth: { color: 0x98061c, roughness: 0.76, sheen: 1, sheenColor: 0xff7986, sheenRoughness: 0.47 },
-  fur: { color: 0xe4dcd6, roughness: 0.96 },
-  belt: { color: 0x17110f, roughness: 0.42, envMapIntensity: 2.2 },
-  gold: { color: 0xffbc44, metalness: 0.88, roughness: 0.24, envMapIntensity: 2.8 },
-  eyes: { color: 0xffffff, roughness: 0.18, vertexColors: true },
-  glass: { color: 0x0a0b0d, metalness: 0.35, roughness: 0.07, envMapIntensity: 4.2 },
-};
-// Cloth, belt and beard are drawn a little nearer in depth only, in metres, so skin that bulges up around them cannot
-// come through.
-const LIFT = { cloth: 0.003, belt: 0.006, gold: 0.012, fur: 0.005, beard: 0.016 };
+// ---- shared by all of them
 
-// Skin detail from 3D noise on the rest position, so it needs no image files and sticks to the skin as it moves.
-// The noise is a small repeating texture, where computing it per pixel made phones lag. It is a flat texture
-// read as a stack of layers, not a 3D one: an iPad showed a 3D texture with mipmaps as static and then lost its
-// graphics altogether.
-const NOISE_SIZE = 256, NOISE_SHIFT = "37.0, 17.0";
-function noiseTexture() {
-  const data = new Uint8Array(NOISE_SIZE ** 2 * 4);
-  for (let i = 0, seed = 12345; i < data.length; i++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    data[i] = seed >>> 24;
+// The bones mostly slide; how the skin bends between them follows from how fast their shares change from place to place
+// (model/mooboink/rig.py). The nine numbers of that bend turn the normals.
+const VERTEX = `
+${LAMP_CODE}
+#include <skinning_pars_vertex>
+attribute vec3 _slope0, _slope1, _slope2, _slope3;
+#ifdef OWN_LIGHT
+attribute vec3 _light;
+varying vec3 vLight;
+#endif
+#ifdef OWN_COLOR
+attribute vec3 color;
+varying vec3 vColor;
+#endif
+varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
+varying vec2 vUv;
+
+vec3 bend(int bone, float share, vec3 slope, inout mat3 turn) {
+  mat4 move = getBoneMatrix(float(bone));
+  vec3 slid = (move * vec4(position, 1.0)).xyz - position;
+  turn += mat3(move) * share + outerProduct(slid, slope);
+  return slid * share;
+}
+
+void main() {
+  mat3 turn = mat3(0.0);
+  vec3 at = position;
+  at += bend(int(skinIndex.x), skinWeight.x, _slope0, turn);
+  at += bend(int(skinIndex.y), skinWeight.y, _slope1, turn);
+  at += bend(int(skinIndex.z), skinWeight.z, _slope2, turn);
+  at += bend(int(skinIndex.w), skinWeight.w, _slope3, turn);
+  vAt = at;
+  vNormal = normalize(normal.x * cross(turn[1], turn[2]) + normal.y * cross(turn[2], turn[0]) + normal.z * cross(turn[0], turn[1]));
+  vRestAt = position;
+  vRestNormal = normal;
+  for (int i = 0; i < LAMPS; i++) vFlow[i] = lampFlow(i, at);
+  #ifdef CHART
+  vUv = uv;
+  #endif
+  #ifdef OWN_LIGHT
+  vLight = _light;
+  #endif
+  #ifdef OWN_COLOR
+  vColor = color;
+  #endif
+  gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
+}`;
+
+const FRAGMENT = `
+${LAMP_CODE}
+${GLOSS_CODE}
+#ifdef SHADE
+${SHADE_CODE}
+#endif
+#ifdef OWN_LIGHT
+varying vec3 vLight;
+#endif
+#ifdef OWN_COLOR
+varying vec3 vColor;
+#endif
+varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
+varying vec2 vUv;
+
+float bright(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
+
+// What a white matt surface facing n has from the key light, and from the room and the other lamps, with nothing in the
+// way. A lamp has a size, so it goes down behind the surface little by little.
+vec3 keyOn(vec3 n) { return uLampGlow[0] * gathered(vFlow[0], n); }
+vec3 othersOn(vec3 n) {
+  vec3 sum = roomGlow(n);
+  for (int i = 1; i < LAMPS; i++) sum += uLampGlow[i] * gathered(vFlow[i], n);
+  return sum;
+}
+
+// How open a place is to what comes from all around, and how much of the key light gets there. softLight finds them.
+float open = 1.0, keyed = 1.0;
+
+// The baked light as it is now. The two pairs are what keyOn and othersOn say for the normal it was baked with and for
+// the one it has now. It never gets more than there would be with nothing in the way.
+vec3 softLight(vec3 baked, vec3 keyWas, vec3 othersWas, vec3 keyNow, vec3 othersNow) {
+  vec3 all = keyNow + othersNow;
+  float keyedThen = 1.0;
+  #ifdef SHADE
+  keyed = keyShare(uShade, vAt, normalize(vNormal));
+  keyedThen = keyShare(uShadeRest, vRestAt, normalize(vRestNormal));
+  #ifdef UNDER_METAL
+  vec2 bare = pastMetal(vAt, normalize(vNormal));
+  keyed *= bare.x;
+  othersNow *= bare.y;
+  #endif
+  #endif
+  vec3 was = keyWas * keyedThen + othersWas, now = keyNow * keyed + othersNow;
+  open = clamp(bright(baked) / bright(was), 0.0, 1.0);
+  return baked * min((now + 0.02) / (was + 0.02), max(all / max(baked, vec3(1e-4)), vec3(1.0)));
+}
+vec3 softLight(vec3 baked, vec3 before, vec3 n) {
+  return softLight(baked, keyOn(before), othersOn(before), keyOn(n), othersOn(n));
+}
+
+// The highlights of the four lamps on a surface of one roughness. MATT things can do with balls of light at the front.
+vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
+  #if LEVEL == 2
+  vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
+  others += ballShine(2, vAt, n, v, alpha, f0) + ballShine(3, vAt, n, v, alpha, f0);
+  #else
+  #ifdef MATT
+  vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
+  #else
+  vec3 key = lampShine(0, vAt, n, v, alpha, f0), others = lampShine(1, vAt, n, v, alpha, f0);
+  #endif
+  others += lampShine(2, vAt, n, v, alpha, f0) + lampShine(3, vAt, n, v, alpha, f0);
+  #endif
+  return (key * keyed + others) * open;
+}
+
+// A curve that turns a good deal within one pixel shines like a rougher one: the wire of a ring is two pixels wide.
+float eased(float alpha, vec3 n) {
+  vec3 a = dFdx(n), b = dFdy(n);
+  return sqrt(alpha * alpha + min(0.5 * (dot(a, a) + dot(b, b)), 0.3));
+}
+
+// The directions in which the texture's u and its height grow, and n.
+mat3 chartFrame(vec3 at, vec3 n) {
+  vec3 a = dFdx(at), b = dFdy(at);
+  vec2 s = dFdx(vUv), t = dFdy(vUv);
+  vec3 along = (a * t.y - b * s.y) * sign(s.x * t.y - t.x * s.y);
+  along = normalize(along - n * dot(along, n));
+  return mat3(along, cross(n, along), n);
+}
+// The way a relief faces, not of length one, from the slopes in the first two numbers of a picture.
+vec3 relief(vec2 stored, float deep) { return vec3((stored * 2.0 - 1.0) * deep, 1.0); }
+`;
+
+const FINISH = `
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+const made = new Set();
+const levels = () => ({ LEVEL: shading.level, ...(shading.shade && { SHADE: "" }) });
+shading.listeners.push(() => {
+  for (const material of made) {
+    delete material.defines.SHADE;
+    Object.assign(material.defines, levels());
+    material.needsUpdate = true;
   }
-  const texture = new THREE.DataTexture(data, NOISE_SIZE, NOISE_SIZE);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return texture;
-}
-let noise = null;
+});
 
-export function noiseMap() {
-  return noise ??= noiseTexture();
+function material(mesh, main, uniforms = {}, { defines = {}, ...options } = {}) {
+  const { attributes } = mesh.geometry;
+  const has = { ...(attributes._light && { OWN_LIGHT: "" }), ...(attributes.color && { OWN_COLOR: "" }), ...(attributes.uv && { CHART: "" }) };
+  const values = Object.fromEntries(Object.entries(uniforms).map(([name, value]) => [name, { value }]));
+  const one = new THREE.ShaderMaterial({
+    name: mesh.userData.part, vertexShader: VERTEX, fragmentShader: FRAGMENT + main + FINISH,
+    uniforms: { ...lamps, ...shade, ...values }, defines: { ...levels(), ...has, ...defines }, ...options,
+  });
+  made.add(one);
+  return one;
 }
 
-// Shared by every material: the noise lookup, and a bump from a height in metres that does not depend on resolution.
-// vBaked is what the model carries: the light that reaches a point, how thick hair grows there, and how it blushes.
-const DETAIL = `
-varying vec3 vRest, vBaked;
-varying vec2 vChart;
-uniform sampler2D uNoise;
-// Each layer in depth is the same picture moved sideways by NOISE_SHIFT, and two layers are blended. textureGrad,
-// because the jump from one layer to the next would otherwise pick the smallest mipmap along the seam.
-vec4 lattice(vec3 p) {
-  float layer = floor(p.z);
-  vec2 here = (p.xy + layer * vec2(${NOISE_SHIFT})) / ${NOISE_SIZE}.0, next = vec2(${NOISE_SHIFT}) / ${NOISE_SIZE}.0;
-  vec2 dx = dFdx(p.xy) / ${NOISE_SIZE}.0, dy = dFdy(p.xy) / ${NOISE_SIZE}.0;
-  return mix(textureGrad(uNoise, here, dx, dy), textureGrad(uNoise, here + next, dx, dy), p.z - layer);
+// A picture that repeats.
+function repeating(texture) {
+  if (texture) texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture ?? null;
 }
-float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float spots(vec3 p, float keep, float radius) {
-  vec3 i = floor(p), c = 0.25 + 0.5 * vec3(hash13(i + 1.7), hash13(i + 5.3), hash13(i + 9.1));
-  float size = radius * (0.5 + 0.5 * hash13(i + 2.1));
-  return step(keep, hash13(i + 3.3)) * (1.0 - smoothstep(0.15 * size, size, length(fract(p) - c)));
+
+// ---- skin
+
+// Two normals: n with every pore, and wide with only the bumps that light.py saw when it baked, which are larger than a
+// BROAD-th of the chart. Light spreads inside skin before it comes out again, red the farthest, so what is matt in it
+// sees the small bumps less than what shines; SHARP says how much of them each colour keeps.
+const SKIN = `
+#define BROAD 360.0
+#define SHARP vec3(0.25, 0.55, 0.75)
+uniform sampler2D uColor, uNormal, uDetail, uLight;
+uniform float uLightScale;
+
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), facing = normalize(vNormal), rest = normalize(vRestNormal);
+  vec2 size = vec2(textureSize(uNormal, 0)), dx = dFdx(vUv) * size, dy = dFdy(vUv) * size;
+  float level = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
+  vec3 fine = texture2D(uNormal, vUv).xyz * 2.0 - 1.0;
+  vec3 broad = textureLod(uNormal, vUv, max(level, log2(size.x / BROAD))).xyz * 2.0 - 1.0;
+  mat3 frame = chartFrame(vAt, facing);
+  vec3 n = normalize(frame * fine), wide = normalize(frame * broad), before = normalize(chartFrame(vRestAt, rest) * broad);
+
+  vec3 detail = texture2D(uDetail, vUv).rgb, color = texture2D(uColor, vUv).rgb, baked = texture2D(uLight, vUv).rgb;
+  baked *= baked * uLightScale;
+  vec3 soft = softLight(baked, keyOn(before), othersOn(before), mix(keyOn(wide), keyOn(n), SHARP), mix(othersOn(wide), othersOn(n), SHARP));
+
+  // where bumps are too small for a pixel their normals average out shorter, and the skin is rougher instead
+  float whole = clamp(length(fine), 0.7, 1.0), rough = detail.r, alpha = sqrt(rough * rough * rough * rough + 2.0 * (1.0 - whole) / whole);
+  float nv = max(dot(n, v), 0.02);
+  vec3 f0 = vec3(0.028);
+  vec2 far = roomShare(rough, nv);
+  vec3 shine = shineOf(n, v, alpha, f0) + roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
+  gl_FragColor = vec4(color * soft * (1.0 - f0 * far.x - far.y) + shine, 1.0);
+`;
+
+const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, skin_light } }) => material(mesh, SKIN, {
+  uColor: skin_color, uNormal: skin_normal, uDetail: skin_detail, uLight: skin_light, uLightScale: studio.light_scale,
+}, { defines: { MATT: "", UNDER_METAL: "" } });
+
+// ---- cloth, leather, metal, glass
+
+// What a solid part has at a point: its own colour and light if it brought any.
+const SOLID = `
+uniform vec3 uTint;
+uniform sampler2D uPiece;
+uniform vec2 uAcross;
+vec3 colorHere() {
+  #ifdef OWN_COLOR
+  return uTint * vColor;
+  #else
+  return uTint;
+  #endif
 }
-vec3 bumped(vec3 n, float height, float strength) {
-  vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
-  vec3 sx = normalize(px), sy = normalize(py), r1 = cross(sy, n), r2 = cross(n, sx);
-  float det = dot(sx, r1);
-  vec3 slope = dFdx(height) / length(px) * r1 + dFdy(height) / length(py) * r2;
-  return normalize(abs(det) * n - sign(det) * strength * slope);
+vec3 lightHere(vec3 before) {
+  #ifdef OWN_LIGHT
+  return vLight;
+  #else
+  return keyOn(before) + othersOn(before);
+  #endif
 }
-// Light in the folds turns warm before it goes dark.
-vec3 folds(float light, vec3 power) { return pow(vec3(max(light, 0.001)), power); }`;
+`;
 
-// The colour comes from a photograph of skin. Here come the roots and the shade under the fur, and the light in the folds.
-const SKIN_COLOR = `
-float tone = lattice(vRest * 26.0).r;
-float grain = 0.55 * lattice(vRest.yzx * 260.0 + 11.0).r + 0.45 * lattice(vRest.zxy * 610.0 + 23.0).g;
-diffuseColor.rgb *= mix(vec3(1.04, 0.95, 0.93), vec3(0.97, 1.04, 1.05), tone) * (0.95 + 0.10 * grain);
-diffuseColor.rgb *= 1.0 - vec3(0.36, 0.40, 0.42) * smoothstep(0.05, 0.9, vBaked.g);
-diffuseColor.rgb *= folds(vBaked.r, vec3(0.85, 1.18, 1.32));`;
-const SKIN_ROUGHNESS = "roughnessFactor += 0.15 * (grain - 0.5) + 0.06 * (tone - 0.5) + 0.2 * vBaked.g;";
-const SKIN_PORES = `
-vec3 pores = lattice(vRest * 1500.0).rgb - 0.5;
-normal = normalize(normal + 0.075 * pores);`;
-// Approximate light scattering in skin by softening the transition into shade more for red than blue.
-const SKIN_LIGHT = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
-  "reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );",
-  `vec3 width = vec3(0.54, 0.32, 0.26);
-   vec3 falloff = max(width - abs(dot(geometryNormal, directLight.direction)), 0.0);
-   vec3 soft = dotNL + 0.25 * falloff * falloff / width;
-   reflectedLight.directDiffuse += directLight.color * soft * BRDF_Lambert(material.diffuseColor);`);
+// Velvet is dark where the pile is seen from above and bright where it is seen from the side. The sheen is that of a haze
+// of short fibres, a cosine lobe stretched toward the camera (Zeltner and others 2022, with MaterialX's fits), the same as
+// in the photographs.
+const VELVET = `${SOLID}
+uniform vec3 uSheen;
+uniform float uDeep, uFuzz;
 
-const VELVET_COLOR = `
-vec2 lay = vRest.xy + vRest.z * vec2(0.31, 0.22);
-vec2 pile = texture2D(uNoise, lay * vec2(1.6, 0.9)).rg - 0.5;
-float nap = lattice(vRest * 62.0 + pile.g * 0.18).b - 0.5;
-float grain = texture2D(uNoise, lay * vec2(9.0, 6.0)).b - 0.5;
-float grazing = max(0.0, 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))));
-float stroke = smoothstep(-0.4, 0.9, normalize(vNormal).y + 0.27 * nap);
-diffuseColor.rgb *= (0.62 + 0.62 * stroke + 0.20 * nap + 0.20 * grain) * folds(vBaked.r, vec3(0.95, 1.2, 1.2));
-diffuseColor.rgb += vec3(0.33, 0.007, 0.025) * pow(grazing, 1.85) * (1.0 + 0.27 * nap + 0.29 * grain) * vBaked.r;`;
-const LEATHER_COLOR = `
-float grain = lattice(vRest * 420.0).r - 0.5, wear = lattice(vRest * 90.0).g - 0.5;
-diffuseColor.rgb *= (1.0 + 0.5 * wear) * vBaked.r;`;
-const LEATHER_NORMAL = "normal = bumped(normal, 0.00016 * grain, 1.0 - smoothstep(0.0006, 0.0022, fwidth(vRest.x)));";
-const PALE_COLOR = `
-float grain = lattice(vRest * 300.0).r - 0.5, tuft = lattice(vRest * 70.0).g - 0.5;
-diffuseColor.rgb *= (0.86 + 0.34 * tuft + 0.24 * grain) * folds(vBaked.r, vec3(1.25, 1.4, 1.5));`;
-const BRASS_COLOR = "diffuseColor.rgb *= mix(0.35, 1.0, vBaked.r);";
+float sheenShare(float x, float y) {
+  float s = y * (0.0206607 + 1.58491 * y) / (0.0379424 + y * (1.32227 + y));
+  float m = y * (-0.193854 + y * (-1.14885 + y * (1.7932 - 0.95943 * y * y))) / (0.046391 + y);
+  float o = y * (0.000654023 + (-0.0207818 + 0.119681 * y) * y) / (1.26264 + y * (-1.92021 + y));
+  float t = (x - m) / s;
+  return exp(-0.5 * t * t) / (s * 2.50663) + o;
+}
 
-const DETAILS = {
-  skin: { color: SKIN_COLOR, roughness: SKIN_ROUGHNESS, normal: SKIN_PORES },
-  beard: { color: PALE_COLOR }, fur: { color: PALE_COLOR }, cloth: { color: VELVET_COLOR },
-  belt: { color: LEATHER_COLOR, normal: LEATHER_NORMAL }, gold: { color: BRASS_COLOR }, glass: {}, eyes: { color: BRASS_COLOR },
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), facing = normalize(vNormal), rest = normalize(vRestNormal);
+  vec4 piece = texture2D(uPiece, vUv * uAcross);
+  vec3 n = normalize(chartFrame(vAt, facing) * relief(piece.xy, uDeep)), soft = softLight(lightHere(rest), rest, n);
+  float nv = clamp(dot(n, v), 0.02, 0.999);
+  vec3 side = normalize(v - n * nv), other = cross(n, side);
+  float a = (2.58126 * nv + 0.813703 * uFuzz) * uFuzz / (1.0 + 0.310327 * nv * nv + 2.60994 * nv * uFuzz);
+  float b = sqrt(1.0 - nv) * (uFuzz - 1.0) * uFuzz * uFuzz * uFuzz / (0.0000254053 + 1.71228 * nv - 1.71506 * nv * uFuzz + 1.34174 * uFuzz * uFuzz);
+  vec3 haze = roomGlow(n);
+  for (int i = 0; i < LAMPS; i++) {
+    float wide = length(vFlow[i]);
+    vec3 l = vFlow[i] / max(wide, 1e-6), w = vec3(dot(l, side), dot(l, other), dot(l, n));
+    w = vec3(a * w.x + b * w.z, a * w.y, w.z);
+    float d = a / dot(w, w);
+    haze += uLampGlow[i] * (wide * max(w.z, 0.0) * d * d * (i == 0 ? keyed : 1.0));
+  }
+  float share = sheenShare(nv, uFuzz);
+  gl_FragColor = vec4(colorHere() * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
+`;
+
+// Leather, plastic, icing, wrapping paper: a colour under a gloss. With a piece of leather, that gives relief and gloss.
+const GLOSSY = `${SOLID}
+uniform float uDeep;
+uniform vec2 uRough;
+
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal);
+  float rough = uRough.x;
+  #ifdef CHART
+  if (uDeep > 0.0) {
+    vec4 piece = texture2D(uPiece, vUv * uAcross);
+    n = normalize(chartFrame(vAt, n) * relief(piece.xy, uDeep));
+    rough = mix(uRough.x, uRough.y, piece.z);
+  }
+  #endif
+  vec3 soft = softLight(lightHere(rest), rest, n), f0 = vec3(0.04);
+  float alpha = eased(rough * rough, n);
+  rough = sqrt(alpha);
+  vec2 far = roomShare(rough, max(dot(n, v), 0.02));
+  vec3 shine = shineOf(n, v, alpha, f0) + roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
+  gl_FragColor = vec4(colorHere() * soft * (1.0 - f0 * far.x - far.y) + shine, 1.0);
+`;
+
+// Brass and gold mirror the softboxes, the room in front of him and, behind and beside them, the skin they lie on. Where
+// the colour is dark, dirt has made them dull; wear makes them uneven. What is not redder than blue by uGold is plastic.
+const METAL = `${SOLID}
+uniform vec4 uRough;
+uniform float uWear, uGold;
+
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal), color = colorHere();
+  float metal = step(uGold, color.r - color.b);
+  float rough = mix(uRough.x, uRough.y, clamp((bright(color) - uRough.z) / (uRough.w - uRough.z), 0.0, 1.0));
+  #ifdef CHART
+  rough += uWear * (texture2D(uPiece, vUv * uAcross).z - 0.4);
+  #endif
+  float alpha = eased(clamp(rough * rough, 0.004, 1.0), n);
+  rough = sqrt(alpha);
+  vec3 soft = softLight(lightHere(rest), rest, n), r = reflect(-v, n), f0 = mix(vec3(0.04), color, metal);
+  vec2 far = roomShare(rough, max(dot(n, v), 0.02));
+  vec3 near = soft * vec3(0.46, 0.25, 0.18), room = mix(roomSeen(r, rough), near, smoothstep(0.35, -0.25, r.z));
+  gl_FragColor = vec4(color * soft * (1.0 - metal) + shineOf(n, v, alpha, f0) + room * (f0 * far.x + far.y), 1.0);
+`;
+
+// Dark coated glass: it mirrors like a mirror, more toward its edges, and lets a little through, which the blending adds.
+const LENS = `
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal);
+  if (dot(n, v) < 0.0) n = -n;
+  float back = fresnel(0.0744, clamp(dot(n, v), 0.0, 1.0));
+  vec3 shine = shineOf(n, v, eased(0.012, n), vec3(0.0744)) + roomSeen(reflect(-v, n), 0.05) * back;
+  gl_FragColor = vec4(shine, (1.0 - back) * 0.045);
+`;
+
+// What is under white fur and shows between its strands: tufts, darker toward their feet, that glow at the edges.
+const FLUFF = `${SOLID}
+float chance(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float tufts(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 low = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
+  i.z += 1.0;
+  vec4 high = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
+  vec4 q = mix(low, high, f.z);
+  return mix(mix(q.x, q.y, f.x), mix(q.z, q.w, f.x), f.y);
+}
+void main() {
+  vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal);
+  float deep = 0.65 * tufts(vRestAt * 260.0) + 0.35 * tufts(vRestAt * 700.0), edge = 1.0 - max(dot(n, v), 0.0);
+  vec3 soft = softLight(lightHere(rest), rest, n);
+  gl_FragColor = vec4(colorHere() * soft * (0.45 + 0.55 * deep + 0.5 * edge * edge), 1.0);
+`;
+
+const WHITE = [1, 1, 1];
+const solid = (code, settings) => (mesh, { pictures }) => {
+  const { tint = WHITE, piece = "leather", across = [1, 1], ...rest } = settings;
+  return material(mesh, code, { uTint: new THREE.Color(...tint), uPiece: repeating(pictures[piece]), uAcross: new THREE.Vector2(...across), ...rest });
+};
+// uDeep is how strong the photographs have the relief, over how much steeper model/mooboink/look.py stores it.
+const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.2, 0.17), uFuzz: 0.34, uDeep: 1.6 / 4 });
+// Two roughnesses, at the dark and the light end of the leather's own picture of it.
+const glossy = (rough = [0.5, 0.5], uDeep = 0, across) => solid(GLOSSY, { across, uDeep, uRough: new THREE.Vector2(...rough) });
+// The roughness of the dullest and the brightest metal, how uneven wear makes it, and how the marks of wear run.
+const metal = (dull, polished, uWear, across, uGold = -1) => solid(METAL, { across, uWear, uGold, uRough: new THREE.Vector4(dull, polished, 0.10, 0.70) });
+const fluff = solid(FLUFF, {});
+const lens = (mesh) => {
+  // before the hair, and in its way: brows behind the glass do not show
+  mesh.renderOrder = -1;
+  return material(mesh, LENS, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor });
 };
 
-// The legs fade out toward the bottom of a tall picture: the last line of every shader multiplies the colour, and
-// with it how much of the backdrop shows through, by 1 above uFade.x falling to 0 at uFade.y.
-export const FADE = OFF.has("fade") ? "" : "gl_FragColor *= smoothstep(uFade.y, uFade.x, gl_FragCoord.y);";
+const LOOKS = {
+  body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10]), eclair: glossy([0.62, 0.62]), glaze: glossy([0.17, 0.17]),
+  belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.13, 1 / 0.13]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
+  glasses: metal(0.13, 0.13, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
+};
+// These throw no shade in the pictures: see shade.js.
+const LEFT_OUT = new Set(["rings", "bells", "lenses", "eyes"]);
 
-// Finishes a standard material: the fade, and the detail code when there is any.
-function finished(material, detail, lift) {
-  const { color = "", roughness = "", normal = "" } = detail ?? {};
-  // three.js shares one compiled program between materials whose onBeforeCompile source is the same text.
-  material.customProgramCacheKey = () => (detail ? color + lift : "plain" + lift);
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uFade = fade;
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec2 uFade;" + (detail ? "\n" + DETAIL : ""))
-      .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n" + FADE);
-    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n"
-      + `vec4 nearer = projectionMatrix * (mvPosition + vec4(0.0, 0.0, ${lift.toFixed(4)}, 0.0));\n`
-      + "gl_Position.z = nearer.z / nearer.w * gl_Position.w;");
-    if (!detail) return;
-    if (color === SKIN_COLOR) {
-      shader.fragmentShader = shader.fragmentShader.replace("#include <lights_physical_pars_fragment>", SKIN_LIGHT);
-    }
-    shader.uniforms.uNoise = { value: noiseMap() };
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vRest, vBaked;\nvarying vec2 vChart;\nattribute vec3 baked;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRest = position;\nvBaked = baked;\nvChart = uv;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <color_fragment>", "#include <color_fragment>\n" + color)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + roughness)
-      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + normal);
-  };
-  return material;
-}
-
-// What a mesh is made of, kept by its exported material name so the other looks can tell too.
-export function surface(mesh) {
-  const kind = mesh.userData.kind ??= mesh.material.name;
-  return { kind, fabric: kind !== "skin" && kind !== "beard", lift: LIFT[kind] ?? 0 };
-}
-
-// Under ?off=shader every mesh gets its material with no detail code and no noise texture; under ?off=sheen, without
-// the sheen layer.
-export function materialFor(mesh, pictures) {
-  const { kind, lift } = surface(mesh);
-  const { sheen, sheenColor, sheenRoughness, ...plain } = LOOK[kind];
-  const layered = sheen && !OFF.has("sheen");
-  const material = layered ? new THREE.MeshPhysicalMaterial(LOOK[kind]) : new THREE.MeshStandardMaterial(plain);
-  if (kind === "skin") {
-    Object.assign(material, { map: pictures.color, normalMap: pictures.normal });
-    material.normalScale.set(0.85, -0.85);
+let dressed = false;
+export function materialFor(mesh, files) {
+  if (!dressed) {
+    dressed = true;
+    dress(files);
+    hangShade(files.parts);
   }
-  material.name = kind;
-  return finished(material, OFF.has("shader") ? null : DETAILS[kind], lift);
+  const { part } = mesh.userData;
+  if (!LEFT_OUT.has(part)) throwsShade(mesh);
+  return (LOOKS[part] ?? (/trim|core|base/.test(part) ? fluff : glossy()))(mesh, files);
 }

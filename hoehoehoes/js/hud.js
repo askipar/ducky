@@ -1,124 +1,81 @@
-// The chips, the hint line and the loading bar: frame counter, zoom and full screen buttons, privacy card,
-// ?debug sensor readout.
-import { sensor } from "./input.js";
+// The interface over the picture: buttons, wheel, the About card, the hint, and the light that comes up at the start.
 import { laugh } from "./physics.js";
-import { LITE, OFF, lowerQuality, quality, qualityPinned, renderer, zoomBy } from "./stage.js";
+import { renderer, zoomBy } from "./stage.js";
 
-const ZOOM_STEP = 1.3, WHEEL_GAIN = 0.001, NO_SENSOR_AFTER_MS = 4000;
-// Under SLOW_FPS for SLOW_SECONDS in a row, the quality drops a level; under CRAWL_FPS, to the lowest at once.
-// Still slow at the lowest, the page starts again as ?lite. The first seconds after the model arrives do not
-// count: the shaders are still being built.
-const SLOW_FPS = 28, CRAWL_FPS = 8, SLOW_SECONDS = 3, SETTLE_MS = 3000, RELOAD_AFTER_MS = 1500;
-const DEBUG = location.search.includes("debug");
-// Inside another page's frame the address is not ours to change, so the page never starts itself again there.
-const FRAMED = window.top !== window;
+const ZOOM_STEP = 1.3, WHEEL_GAIN = 0.001, PINCH_GAIN = 0.01, SAID_MS = 2000;
+const SQUASH = [{ transform: "scale(1.06, 0.9)" }, { transform: "scale(0.96, 1.07)" }, { transform: "scale(1.02, 0.97)" }, { transform: "none" }];
+const GLOW = [{ background: "rgb(255 215 154 / 0.55)", boxShadow: "0 0 1.25rem 0.25rem rgb(255 178 92 / 0.6)" }, {}];
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const { ui, note, said, ho, sound, full, rotate, about, card, in: closer, out: farther } =
+  Object.fromEntries(["ui", "note", "said", "ho", "sound", "full", "rotate", "about", "card", "in", "out"].map((id) => [id, document.getElementById(id)]));
+const picture = renderer.domElement;
+picture.setAttribute("role", "img");
+picture.setAttribute("aria-label", "A big, bearded, very hairy Santa in a hat and red shorts, stuffed with presents and cinnamon rolls, in a Christmas photo studio.");
 
-const hint = document.getElementById("hint"), fps = document.getElementById("fps");
-const card = document.getElementById("card"), loading = document.getElementById("loading");
-let frames = 0, seenEvents = 0, judgeFrom = Infinity, slowFor = 0, lost = 0;
-
-export function countFrame() {
-  frames++;
+// He is ready: the studio light comes up, and the interface after it.
+export function lightsUp() {
+  ui.inert = false;
+  document.body.classList.add("lit");
 }
 
-// How much of the model has arrived, from 0 to 1. At 1 the bar fades out.
-export function showLoading(fraction) {
-  loading.firstElementChild.style.width = `${Math.min(fraction, 1) * 100}%`;
-  loading.classList.toggle("done", fraction >= 1);
-  if (fraction >= 1 && judgeFrom === Infinity) judgeFrom = performance.now() + SETTLE_MS;
+// Something went wrong: says what, and what to do about it, in the middle of the picture.
+export function tellUser(text) {
+  document.getElementById("loading").classList.add("done");
+  note.textContent = text;
 }
 
-export function loadFailed() {
-  loading.classList.add("done");
-  hint.style.opacity = 1;
-  hint.textContent = "The model did not load. Reload the page.";
+// Says something to people who listen to the page instead of looking at it.
+let forget = 0;
+export function say(text) {
+  said.textContent = text;
+  clearTimeout(forget);
+  forget = setTimeout(() => { said.textContent = ""; }, SAID_MS);
 }
 
-// Zoom is on buttons and the mouse wheel; a pinch would fight with two fingers holding the two sides.
-document.getElementById("in").addEventListener("click", () => zoomBy(ZOOM_STEP));
-document.getElementById("out").addEventListener("click", () => zoomBy(1 / ZOOM_STEP));
-addEventListener("wheel", (e) => {
-  if (!card.open) zoomBy(Math.exp(-e.deltaY * WHEEL_GAIN), e.clientX, e.clientY);
-}, { passive: true });
-document.getElementById("ho").addEventListener("click", () => laugh());
-const full = document.getElementById("full");
+// The first time that something was to be heard and the sound is off, its button glows.
+let offered = false;
+export function offerSound() {
+  if (offered) return;
+  offered = true;
+  if (sound.getAttribute("aria-pressed") === "false") sound.animate(GLOW, { duration: 1100, iterations: 3, easing: "ease-out" });
+}
+
+ho.addEventListener("click", () => {
+  laugh();
+  if (!calm.matches) ho.animate(SQUASH, { duration: 420, easing: "ease-out" });
+});
+
+// Zoom is on buttons, the wheel and a trackpad's pinch. On a touch screen a pinch would fight with two fingers that hold
+// the two sides of him.
+closer.addEventListener("click", () => zoomBy(ZOOM_STEP));
+farther.addEventListener("click", () => zoomBy(1 / ZOOM_STEP));
+picture.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  // a trackpad's pinch comes as a wheel with Ctrl held, in small steps
+  zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? PINCH_GAIN : WHEEL_GAIN)), e.clientX, e.clientY);
+}, { passive: false });
+picture.addEventListener("pointerdown", () => document.body.classList.add("played"), { once: true });
+
 full.hidden = !document.fullscreenEnabled;
-full.addEventListener("click", () => document.documentElement.requestFullscreen().catch(() => { full.hidden = true; }));
+full.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => { full.hidden = true; });
+});
+document.addEventListener("fullscreenchange", () => {
+  full.title = document.fullscreenElement ? "Leave full screen" : "Full screen";
+  full.setAttribute("aria-label", full.title);
+});
 
-// Turns the page on its side, or back, whatever the phone's own rotation setting says. Only Android browsers do
-// this; anywhere else the button stays hidden. Leaving full screen undoes it.
-const rotate = document.getElementById("rotate");
+// Turns the page on its side, or back, whatever the phone's own setting says. Only Android browsers do this, and only in
+// full screen; leaving that undoes it.
 rotate.hidden = !screen.orientation?.lock || !matchMedia("(pointer: coarse)").matches;
 rotate.addEventListener("click", () => {
   const turned = screen.orientation.type.startsWith("landscape");
   screen.orientation.lock(turned ? "portrait" : "landscape").catch(() => { rotate.hidden = true; });
 });
-document.getElementById("about").addEventListener("click", () => card.showModal());
-// A tap beside the card lands on the dialog itself.
+
+about.addEventListener("click", () => card.showModal());
+// a tap beside the card lands on the dialog itself
 card.addEventListener("click", (e) => {
   if (e.target === card) card.close();
 });
-
-addEventListener("pointerdown", (e) => {
-  if (!DEBUG && !e.target.closest?.("button, a")) hint.style.opacity = 0;
-});
-
-// Starts the page again as ?lite. Reports false when the quality is held, so that it cannot reload for ever.
-function goLite(why) {
-  if (qualityPinned || FRAMED) return false;
-  hint.style.opacity = 1;
-  hint.textContent = why;
-  const lighter = new URLSearchParams(location.search);
-  lighter.set("lite", "");
-  setTimeout(() => location.replace(`?${lighter}`), RELOAD_AFTER_MS);
-  return true;
-}
-
-// Safari drops a page's graphics when the scene is too much for it, and the figure is gone for good while the
-// rest of the page carries on. Starting again as ?lite brings it back.
-renderer.domElement.addEventListener("webglcontextlost", () => {
-  lost++;
-  if (goLite("The graphics stopped. Starting again with a lighter picture.")) return;
-  hint.style.opacity = 1;
-  hint.textContent = "The graphics stopped. Reload the page.";
-});
-
-const gl = renderer.getContext(), named = gl.getExtension("WEBGL_debug_renderer_info");
-const gpu = named ? gl.getParameter(named.UNMASKED_RENDERER_WEBGL) : "unnamed gpu";
-// A browser that has lost its graphics too often hands out a dead one: nothing will ever be drawn.
-if (gl.isContextLost()) {
-  lost++;
-  loading.hidden = true;
-  hint.style.opacity = 1;
-  hint.textContent = "The graphics did not start. Close the browser fully, then open the page again.";
-}
-
-setInterval(() => {
-  const rate = sensor.good - seenEvents, felt = sensor.felt, shown = frames;
-  seenEvents = sensor.good;
-  fps.textContent = `${shown} fps`;
-  frames = 0;
-  if (performance.now() > judgeFrom && document.visibilityState === "visible") {
-    slowFor = shown < SLOW_FPS ? slowFor + 1 : 0;
-    if (slowFor >= SLOW_SECONDS) {
-      slowFor = 0;
-      if (!lowerQuality(shown < CRAWL_FPS) && goLite("Too slow here. Starting again with a lighter picture.")) {
-        judgeFrom = Infinity;
-      }
-    }
-  }
-  if (DEBUG) {
-    const canvas = renderer.domElement, drawn = renderer.info.render;
-    hint.style.opacity = 1;
-    hint.textContent = `https ${isSecureContext} | permission ${sensor.permission} | events ${sensor.raw} raw, `
-      + `${rate}/s good | x ${felt.x.toFixed(1)} y ${felt.y.toFixed(1)} z ${felt.z.toFixed(1)} | quality ${quality}`
-      + `${LITE ? " lite" : qualityPinned ? " held" : ""} | ${canvas.width}x${canvas.height} | `
-      + `${drawn.triangles} triangles in ${drawn.calls} calls | graphics lost ${lost} | `
-      + `off ${[...OFF].join(",") || "nothing"} | ${gpu}`;
-  } else if (lost > 0) {
-    // the message about the lost graphics stays
-  } else if (performance.now() > NO_SENSOR_AFTER_MS && sensor.good === 0 && matchMedia("(pointer: coarse)").matches) {
-    hint.style.opacity = 1;
-    hint.textContent = "No motion sensor data. Drag instead.";
-  }
-}, 1000);

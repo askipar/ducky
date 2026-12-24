@@ -1,0 +1,62 @@
+// Finds what a ray from the eye meets on him. Every mesh is thinned once to a point every few millimetres; a ray takes the
+// nearest of them to the eye that it passes, where they are now, not where they were at rest.
+
+// How far apart the points are, how near a ray has to pass, and how far skin may be from its place, metres.
+const APART = 0.009, TOUCH = 0.014, STRAY = 0.22;
+
+// The numbers of a vertex attribute as plain floats, however the model file keeps them.
+export function plain(attribute) {
+  const { array, itemSize, count } = attribute;
+  if (array instanceof Float32Array && array.length === itemSize * count) return array;
+  const out = new Float32Array(itemSize * count);
+  for (let v = 0; v < count; v++) for (let c = 0; c < itemSize; c++) out[v * itemSize + c] = attribute.getComponent(v, c);
+  return out;
+}
+
+export class Picker {
+  constructor(meshes) {
+    this.coats = meshes.map((mesh) => {
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes, all = plain(position), seen = new Set(), kept = [];
+      const cell = (value) => Math.floor(value / APART) + 512;
+      for (let v = 0; v < position.count; v++) {
+        const key = (cell(all[3 * v]) * 1024 + cell(all[3 * v + 1])) * 1024 + cell(all[3 * v + 2]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        kept.push(v);
+      }
+      const place = new Float32Array(3 * kept.length), joints = new Uint16Array(4 * kept.length), shares = new Float32Array(4 * kept.length);
+      kept.forEach((v, i) => {
+        for (let c = 0; c < 3; c++) place[3 * i + c] = all[3 * v + c];
+        for (let k = 0; k < 4; k++) {
+          joints[4 * i + k] = skinIndex.getComponent(v, k);
+          shares[4 * i + k] = skinWeight.getComponent(v, k);
+        }
+      });
+      return { mesh, kept, place, joints, shares };
+    });
+  }
+
+  // { mesh, v, along }: the vertex it meets and how far that is from the eye, or null.
+  under({ origin: { x: ox, y: oy, z: oz }, direction: { x: dx, y: dy, z: dz } }) {
+    let best = null, nearest = Infinity;
+    for (const { mesh, kept, place, joints, shares } of this.coats) {
+      const { boneMatrices } = mesh.skeleton;
+      for (let i = 0; i < kept.length; i++) {
+        const x = place[3 * i], y = place[3 * i + 1], z = place[3 * i + 2], px = x - ox, py = y - oy, pz = z - oz;
+        const down = px * dx + py * dy + pz * dz;
+        if (px * px + py * py + pz * pz - down * down > STRAY * STRAY) continue;
+        let qx = -ox, qy = -oy, qz = -oz;
+        for (let k = 4 * i; k < 4 * i + 4; k++) {
+          const share = shares[k], m = 16 * joints[k];
+          if (share === 0) continue;
+          qx += share * (boneMatrices[m] * x + boneMatrices[m + 4] * y + boneMatrices[m + 8] * z + boneMatrices[m + 12]);
+          qy += share * (boneMatrices[m + 1] * x + boneMatrices[m + 5] * y + boneMatrices[m + 9] * z + boneMatrices[m + 13]);
+          qz += share * (boneMatrices[m + 2] * x + boneMatrices[m + 6] * y + boneMatrices[m + 10] * z + boneMatrices[m + 14]);
+        }
+        const along = qx * dx + qy * dy + qz * dz;
+        if (along < nearest && qx * qx + qy * qy + qz * qz - along * along < TOUCH * TOUCH) [best, nearest] = [{ mesh, v: kept[i], along }, along];
+      }
+    }
+    return best;
+  }
+}
