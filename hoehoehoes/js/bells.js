@@ -228,7 +228,8 @@ function step(h, t, part) {
   }
   onRing(h);
   // whatever pushes it, the bell stays on its ring
-  bell.copy(loop).add(way.subVectors(bell, loop).setLength(h.reach));
+  way.subVectors(bell, loop).setLength(h.reach);
+  bell.copy(loop).add(way);
   loopSpeed.subVectors(loop, loopWas).divideScalar(t);
   bellSpeed.subVectors(bell, bellWas).divideScalar(t);
   loopSpeed.lerp(h.speed, 1 - Math.exp(-RING_DRAG * t));
