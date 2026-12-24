@@ -1,14 +1,26 @@
-// Hosting for https://duckies.party on Cloudflare Workers (static files only, no code runs).
+// Hosting for https://duckies.party on Cloudflare Workers. The site is static files, served without running any code.
+// The one exception is worker.js, which keeps the shared totals of /hoehoehoes.
 // Cloudflare builds and deploys this repository on every push to its production branch.
 // There is no build step: the files in this folder are the site.
 {
 	"name": "duckies",
 	"compatibility_date": "2026-12-15",
+	"main": "worker.js",
 	"assets": {
 		// The repository root is the site. `.assetsignore` lists what is not uploaded.
-		"directory": "."
+		"directory": ".",
+		"binding": "ASSETS",
+		"run_worker_first": ["/hoehoehoes/api/totals"]
 	},
-	// Lets Cloudflare build a preview link for every branch and pull request. It may stay empty.
+	// The totals live in one Durable Object. Once this has been deployed, keep this entry and the class: a deploy
+	// without them fails, and marking it as deleted throws the totals away.
+	"exports": {
+		"Totals": { "type": "durable-object", "storage": "sqlite" }
+	},
+	// Logs of requests would hold visitors' addresses, so there are none.
+	"observability": { "enabled": false },
+	// Lets Cloudflare build a preview link for every branch and pull request, each with totals of its own that start
+	// at zero. It may stay empty.
 	"previews": {},
 	// Cloudflare creates the DNS records and certificates for these on deploy.
 	"routes": [
