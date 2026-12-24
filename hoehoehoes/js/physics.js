@@ -19,7 +19,7 @@ const RIDERS = {
 const SWINGERS = {
   head: { tip: [0, 0.150, 0.030], hz: 2.5, loss: 0.26, far: 0.045, feel: 0.40, slide: 0.12, most: 0.40, gain: 2.0 },
   chin: { tip: [0, -0.150, 0.045], hz: 1.75, loss: 0.15, far: 0.060, feel: 0.85, slide: 0.14, most: 0.55, gain: 5.0 },
-  bobble: { tip: [0.108, -0.132, 0.016], hz: 1.35, loss: 0.09, far: 0.110, feel: 1.0, slide: 0.04, most: 0.95, gain: 6.0 },
+  bobble: { tip: [0.081, -0.141, 0.028], hz: 1.35, loss: 0.09, far: 0.110, feel: 1.0, slide: 0.04, most: 0.95, gain: 6.0 },
 };
 // The bobble that is tapped goes against his head at BAT metres per second.
 const BAT = 1.1;
@@ -190,7 +190,7 @@ const POKE = 0.013, LIFTS = 0.22, GRIP_HZ = 6.5;
 // The front of the shorts, this far to either side, is not for grabbing, metres.
 const FRONT = 0.085;
 // The beard and the bobble are hair, not mesh: how big round their middles, metres.
-const TUFTS = { chin: 0.075, bobble: 0.050 };
+const TUFTS = { chin: 0.075, bobble: 0.057 };
 const spot = vector(), normal = vector();
 
 // Finds what a ray from the eye meets and takes hold of it. Returns { name, place, pull(x, y), let() }: name is the mass
