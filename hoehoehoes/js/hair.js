@@ -7,14 +7,10 @@ import { LIGHTS, OFF, fade, pixel, strands } from "./stage.js";
 // a share of the length, turns how many waves; droop bends them down. root and tip are colours, each strand somewhere
 // between the pair. gloss is the strength of the highlight.
 const KINDS = {
-  body: { on: "skin", count: 34000, length: [0.014, 0.034], width: 0.00036, lift: 0.36, curl: 0.12, turns: 0.9, droop: 0.14,
-          segments: 5, root: [0x1c1310, 0x55463e], tip: [0x4a382f, 0xb9ada2], gloss: 0.30, opacity: 0.92 },
-  beard: { on: "beard", count: 17000, length: [0.024, 0.052], width: 0.00052, lift: 0.13, curl: 0.055, turns: 1.3, droop: 0.10,
-           segments: 7, root: [0x8d8379, 0xb8afa6], tip: [0xd9d2ca, 0xfffaf3], gloss: 0.34, opacity: 0.95 },
   fur: { on: "fur", count: 15000, length: [0.008, 0.016], width: 0.00050, lift: 0.80, curl: 0.16, turns: 0.6, droop: 0.05,
          segments: 3, root: [0xa89c97, 0xc9bfba], tip: [0xe9e3df, 0xffffff], gloss: 0.10, opacity: 0.85 },
 };
-const BONES = 10, SEED = 4242;
+const BONES = 15, SEED = 4242;
 
 function randomFrom(seed) {
   return () => {
@@ -228,8 +224,7 @@ export function hairFor(model) {
   model.traverse((ob) => {
     if (ob.isSkinnedMesh && ob.geometry.attributes.flow) meshes[ob.userData.kind] = ob;
   });
-  // the beard hangs over the chest, so it is drawn after it
-  for (const name of ["body", "fur", "beard"]) {
+  for (const name of ["fur"]) {
     const hair = grow(meshes[KINDS[name].on], KINDS[name], random);
     hair.renderOrder = group.children.length + 1;
     group.add(hair);

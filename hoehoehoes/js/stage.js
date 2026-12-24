@@ -3,17 +3,18 @@ import * as THREE from "../vendor/three/build/three.module.js";
 import { RoomEnvironment } from "../vendor/three/examples/jsm/environments/RoomEnvironment.js";
 
 // The middle of the picture, what has to fit around it, and how far the zoomed picture may wander from it.
-const TARGET = new THREE.Vector3(0, -0.075, 0.1), CAMERA_RAISE = 0.05, FIT_W = 1.06, FIT_H = 1.46, FOV = 18;
+const TARGET = new THREE.Vector3(0, -0.060, 0.1), CAMERA_RAISE = 0.05, FIT_W = 1.00, FIT_H = 1.50, FOV = 18;
 const WANDER_X = 0.36, WANDER_Y = 0.60, DEPTH = 0.8;
 const ZOOM_MAX = 5, ZOOM_EASE = 10;
 // The legs fade out between these heights, where a tall screen would show their cut ends.
-const FADE_FROM = -0.80, FADE_TO = -1.00;
+const FADE_FROM = -0.60, FADE_TO = -0.86;
 const SENSOR_WIDTH = 320;
 const KEY = { color: 0xffead8, intensity: 3.0, from: [-1.3, 1.15, 0.98] };
-const FILL = { color: 0xdee8ff, intensity: 0.42, from: [0.9, 0.28, 1.0] };
-const RIM = { color: 0xffd5ae, intensity: 2.3, from: [1.15, 0.5, -1.05] };
+const FILL = { color: 0xe6ecff, intensity: 0.95, from: [0.75, 0.05, 1.0] };
+const RIM = { color: 0xffc890, intensity: 3.4, from: [1.15, 0.5, -1.05] };
+const COOL = { color: 0xcfe0ff, intensity: 2.2, from: [-1.25, 0.45, -1.10] };
 const AMBIENT = { sky: 0xfff4ec, ground: 0xb4767c, intensity: 0.46 };
-const SHADOW = { bias: -0.0005, normalBias: 0.003, intensity: 0.72, radius: 3.2 };
+const SHADOW = { bias: -0.0005, normalBias: 0.003, intensity: 0.60, radius: 3.6 };
 const SHADOW_BOX = { left: -0.66, right: 0.66, top: 0.80, bottom: -0.86, near: 0.4, far: 4 };
 // How finely and how fully the scene is drawn, best first: hair is the share of the strands. A device that cannot
 // keep up moves down the list.
@@ -37,7 +38,7 @@ export let quality = qualityPinned ? THREE.MathUtils.clamp(Math.round(Number(ask
 // ?off=aa,env,fade,shader,sheen,hair leaves parts of the picture out, to find the one a device cannot cope with.
 export const OFF = new Set((params.get("off") ?? "").split(",").filter(Boolean));
 
-export const renderer = new THREE.WebGLRenderer({ antialias: !LITE && !OFF.has("aa"), alpha: true });
+export const renderer = new THREE.WebGLRenderer({ antialias: !LITE && !OFF.has("aa") });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -62,9 +63,10 @@ Object.assign(key.shadow, SHADOW);
 Object.assign(key.shadow.camera, SHADOW_BOX);
 light(FILL);
 light(RIM);
+light(COOL);
 scene.add(new THREE.HemisphereLight(AMBIENT.sky, AMBIENT.ground, AMBIENT.intensity));
 // The hair works out its own light from these.
-export const LIGHTS = { KEY, FILL, RIM, AMBIENT };
+export const LIGHTS = { KEY, FILL, RIM, COOL, AMBIENT };
 
 // Metres per pixel at the figure, shared with the hair, which never draws a strand thinner than a pixel.
 export const pixel = { value: 0.001 };
@@ -163,4 +165,30 @@ const point = new THREE.Vector3();
 export function onScreen(world, out) {
   point.copy(world).project(camera);
   return out.set((point.x * 0.5 + 0.5) * innerWidth, (0.5 - point.y * 0.5) * innerHeight);
+}
+
+// The room behind him: a photograph of a Christmas studio, out of focus, that fills the window and moves a little with
+// the zoom. It darkens where his legs fade away.
+export function hang(texture) {
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const window_ = { value: new THREE.Vector2(1, 1) };
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: { uRoom: { value: texture }, uShare: window_, uFade: fade },
+    vertexShader: "varying vec2 vAt; void main() { vAt = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }",
+    fragmentShader: `uniform sampler2D uRoom; uniform vec2 uShare, uFade; varying vec2 vAt;
+      void main() {
+        vec3 room = texture2D(uRoom, 0.5 + 0.5 * vAt * uShare).rgb;
+        room *= 1.0 - 0.45 * smoothstep(0.55, 1.5, length(vAt));
+        gl_FragColor = vec4(room * (0.12 + 0.88 * smoothstep(uFade.y - 40.0, uFade.x + 40.0, gl_FragCoord.y)), 1.0);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  wall.frustumCulled = false;
+  wall.renderOrder = -100;
+  wall.onBeforeRender = () => {
+    const picture = texture.image.width / texture.image.height, glass = innerWidth / innerHeight, near = 0.94 / (1 + 0.10 * (zoom - 1));
+    window_.value.set(Math.min(1, glass / picture) * near, Math.min(1, picture / glass) * near);
+  };
+  scene.add(wall);
 }

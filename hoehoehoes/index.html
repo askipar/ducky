@@ -3,25 +3,20 @@
 <head>
 <meta charset="utf-8">
 <title>Hoe Hoe Hoes</title>
-<meta name="claude:search" content="A jiggle physics toy starring a made-up shirtless Santa in a hat and red shorts. Drag his chest, belly, beard or hat to make them wobble, tap the belly for a ho ho ho, and switch between looks such as X-ray, chrome and jelly. A festive 3D desk toy in the spirit of Booboink.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="description" content="Santa on his summer holidays: big, hairy, cheerful and very wobbly. Drag him about.">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#15362b">
+<meta name="theme-color" content="#1a0f08">
 <link rel="icon" href="data:,">
 <style>
-  /* A pine green room at night, a warm lamp behind him and fairy lights out of focus. */
-  :root { --backdrop: radial-gradient(ellipse 80% 74% at 50% 46%, transparent 42%, #04100ccc 100%),
-                      radial-gradient(ellipse 58% 50% at 60% 36%, #5f8a6a 0%, transparent 76%),
-                      linear-gradient(160deg, #24513f, #15362b 55%, #0b1f1a); }
+  /* Until the picture is there: a dark, warm room. */
+  :root { --backdrop: radial-gradient(ellipse 70% 60% at 50% 42%, #3a2415, #150c07 80%); }
   html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; }
   /* Every size of the interface below is in rem. One rem is 16 px on a phone and grows with the window, up to
      half as much again, so the chips and tags stay readable on a desktop screen. */
   html { font-size: clamp(16px, 1.9vmin, 24px); }
   body { background: var(--backdrop); -webkit-user-select: none; user-select: none; }
   body.filtered { background: radial-gradient(ellipse 76% 62% at 52% 46%, var(--glow), #090b19 90%); }
-  #lights { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
-  .filtered #lights { display: none; }
   canvas { display: block; width: 100%; height: 100%; }
   /* The loading bar: a thin white line in the middle that fills as the model arrives, then fades away. */
   #loading { position: fixed; left: 50%; top: 50%; width: 10rem; height: 0.25rem; margin: -0.125rem 0 0 -5rem;
@@ -30,13 +25,13 @@
   #loading div { width: 0; height: 100%; border-radius: 999px; background: #ffffffe0; transition: width 0.2s; }
   #loading.done { opacity: 0; }
   #hint { position: fixed; left: 13rem; right: 13rem; bottom: 0.75rem; min-height: 1.875rem;
-          display: grid; align-items: center; text-align: center; text-wrap: balance; color: #cfdcd2;
+          display: grid; align-items: center; text-align: center; text-wrap: balance; color: #f1e2d2;
           font: 0.875rem system-ui, sans-serif; pointer-events: none; transition: opacity 1s; }
   @media (max-width: 40rem) { #hint { left: 0.75rem; right: 0.75rem; bottom: 3.5rem; } }
-  .chip { padding: 0.5rem 0.875rem; border: 0; border-radius: 999px; background: #0b1f1a99; color: #dfe9e1;
+  .chip { padding: 0.5rem 0.875rem; border: 0; border-radius: 999px; background: #1a0f08a6; color: #f6e9dc;
           font: 0.875rem system-ui, sans-serif; text-decoration: none; }
   button.chip, a.chip { cursor: pointer; }
-  button.chip:hover, a.chip:hover { background: #1c4335cc; }
+  button.chip:hover, a.chip:hover { background: #4a2c18d9; }
   .chip:focus-visible, #sheet a:focus-visible { outline: 2px solid #ffd98a; outline-offset: 2px; }
   #name { position: fixed; top: 0.75rem; left: 0.75rem; margin: 0; pointer-events: none; font-weight: 600; }
   #look { position: fixed; top: 3.5rem; left: 0.75rem; }
@@ -44,7 +39,7 @@
   /* The counters: tabs that stick out of the right edge, wider than they show so they can pop out further when their
      number rises. */
   .tag { position: fixed; right: -0.75rem; padding: 0.5rem 1.75rem 0.5rem 1rem; border-radius: 1rem 0 0 1rem;
-         background: #7a0f1ecc; color: #ffe1d6; pointer-events: none; font: 600 0.8125rem system-ui, sans-serif;
+         background: #1a0f08b8; color: #f3d9bd; pointer-events: none; font: 600 0.8125rem system-ui, sans-serif;
          text-align: right; }
   .tag b { display: block; color: #fff; font-size: 1.375rem; font-variant-numeric: tabular-nums; line-height: 1.1; }
   #boinks { top: 3.75rem; }
@@ -58,12 +53,12 @@
   #ho:hover { background: #c11d37; }
   /* The dialog is the blurred surround; #sheet is the card in it. */
   #card { box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0;
-          padding: 1rem; border: 0; overflow-y: auto; background: #04100c99;
+          padding: 1rem; border: 0; overflow-y: auto; background: #0b060399;
           -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
   #card[open] { display: flex; }
   #card::backdrop { background: none; }
   #sheet { box-sizing: border-box; width: 100%; max-width: 27em; margin: auto; padding: 1.25rem 1.375rem 1rem;
-           border-radius: 1.25rem; outline: 0; background: #12352a; color: #e6efe8; font: 1rem/1.5 system-ui, sans-serif;
+           border-radius: 1.25rem; outline: 0; background: #2a1910; color: #f6e9dc; font: 1rem/1.5 system-ui, sans-serif;
            -webkit-user-select: text; user-select: text; }
   #sheet h2 { margin: 0 0 0.375rem; font-size: 1.25rem; font-weight: 700; }
   #sheet p, #sheet ul { margin: 0 0 0.75rem; }
@@ -80,13 +75,12 @@
 </style>
 </head>
 <body>
-<svg id="lights" width="100%" height="100%" aria-hidden="true"></svg>
 <div id="loading"><div></div></div>
 <h1 id="name" class="chip">Hoe Hoe Hoes</h1>
 <button id="look" class="chip" disabled><span aria-live="polite">Studio</span></button>
 <div id="boinks" class="tag"><b>0</b>boinks</div>
 <div id="jiggles" class="tag"><b>0</b>jiggles</div>
-<div id="laughs" class="tag"><b>0</b>ho ho hos</div>
+<div id="laughs" class="tag"><b>0</b>hoes</div>
 <div id="corner">
 <button id="full" class="chip">Full screen</button>
 <button id="rotate" class="chip">Rotate</button>
@@ -111,8 +105,8 @@
 <dialog id="card" aria-labelledby="card-title">
 <div id="sheet" tabindex="-1" autofocus>
 <h2 id="card-title">Hoe Hoe Hoes</h2>
-<p>A jiggle toy for the silly season. Santa is made up: a big, hairy, cheerful bloke on his summer holidays, built from
-formulas and not based on anyone real.</p>
+<p>A jiggle toy for the silly season. Santa is made up: a big, hairy, cheerful bloke on his summer holidays, and not based on
+anyone real.</p>
 <ul>
 <li>Drag his chest, belly, beard or hat. Two fingers can hold two parts at once.</li>
 <li>Drag beside him, or press an arrow key, to shake the lot.</li>

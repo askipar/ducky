@@ -73,7 +73,7 @@ addEventListener("pointerdown", (e) => {
 addEventListener("pointerup", (e) => {
   const grip = held.get(e.pointerId);
   held.delete(e.pointerId);
-  if (!grip || grip.spring !== mass.belly || e.timeStamp - grip.at > TAP_MS) return;
+  if (!grip || (grip.spring !== mass.belly && grip.spring !== mass.under) || e.timeStamp - grip.at > TAP_MS) return;
   if (Math.hypot(e.clientX - grip.fromX, e.clientY - grip.fromY) < TAP_PX) laugh();
 });
 addEventListener("pointercancel", (e) => held.delete(e.pointerId));

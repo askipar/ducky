@@ -12,8 +12,15 @@ const MASSES = {
   pec_L: { ...CHEST, tip: "tip_L" },
   // a little faster and more damped, so the two fall out of step
   pec_R: { ...CHEST, hz: 1.95 * 1.06, damping: 0.105 * 1.1, tip: "tip_R" },
-  belly: { hz: 1.5, damping: 0.085, travel: 0.052, depth: 0.8, pressIn: 0.014, slide: 0.86, swing: 1.3,
-           grab: 0.19, gain: 5.5, tip: "gut" },
+  belly: { hz: 1.5, damping: 0.085, travel: 0.052, depth: 0.8, pressIn: 0.014, slide: 0.86, swing: 0.9,
+           grab: 0.17, gain: 5.5, tip: "gut" },
+  // the heavy part that hangs over the belt: slowest of all, and the furthest to go
+  under: { hz: 1.25, damping: 0.07, travel: 0.060, depth: 0.9, pressIn: 0.012, slide: 0.95, swing: 0.8, grab: 0.15, gain: 6.0 },
+  // love handles and hips, and the tops of the thighs, each side a little out of step with the other
+  side_L: { hz: 2.0, damping: 0.095, travel: 0.034, depth: 0.6, pressIn: 0.012, slide: 0.9, swing: 0.5, grab: 0.12, gain: 5.0 },
+  side_R: { hz: 2.12, damping: 0.10, travel: 0.034, depth: 0.6, pressIn: 0.012, slide: 0.9, swing: 0.5, grab: 0.12, gain: 5.0 },
+  leg_L: { hz: 2.35, damping: 0.11, travel: 0.028, depth: 0.6, pressIn: 0.010, slide: 0.9, swing: 0.4, grab: 0.13, gain: 4.4 },
+  leg_R: { hz: 2.5, damping: 0.115, travel: 0.028, depth: 0.6, pressIn: 0.010, slide: 0.9, swing: 0.4, grab: 0.13, gain: 4.4 },
   head: { hz: 2.7, damping: 0.3, travel: 0.018, depth: 0.7, pressIn: 0.05, slide: 0.35, swing: 3.0, grab: 0.10, gain: 2.0 },
   chin: { hz: 1.7, damping: 0.16, travel: 0.060, depth: 0.8, pressIn: 0.004, slide: 0.15, swing: 5.2, hangs: true,
           grab: 0.12, gain: 5.0 },
@@ -21,6 +28,9 @@ const MASSES = {
             grab: 0.11, gain: 7.0 },
 };
 const OVERTRAVEL = 1.35, SUBSTEP_HZ = 240;
+// Flesh pulls on the flesh beside it, so a shove runs on through him as a wave: which masses, and how hard.
+const TIES = [["belly", "under", 60], ["under", "side_L", 26], ["under", "side_R", 26], ["belly", "side_L", 22], ["belly", "side_R", 22],
+              ["side_L", "leg_L", 34], ["side_R", "leg_R", 34], ["pec_L", "belly", 8], ["pec_R", "belly", 8]];
 // The two sides touch once they have closed CONTACT_GAP from rest. PEC_RADIUS is PEC_RX in model/mooboink/santa.py.
 const CONTACT_GAP = 0.013, CONTACT_STIFFNESS = 150, CONTACT_SOFT = 0.012, CONTACT_DRAG = 26, CONTACT_MAX = 0.022;
 const PEC_RADIUS = 0.112, SQUASH = 0.9;
@@ -35,7 +45,7 @@ const BOINK_PRESS = 0.003, BOINK_HARD = 0.7;
 // one. The next also needs a new push, a drag or the phone's pull changing by more than JIGGLE_PUSH, so the bounces
 // that die out on their own count nothing.
 const JIGGLE_SPEED = 0.2, JIGGLE_REST = 0.06, JIGGLE_STILL = 0.2, JIGGLE_GAP = 0.3, JIGGLE_PUSH = 2.5;
-const COUNTED = ["pec_L", "pec_R", "belly"];
+const COUNTED = ["pec_L", "pec_R", "belly", "under", "side_L", "side_R", "leg_L", "leg_R"];
 // Each heavy mass has a softer tip: a lighter mass on a faster spring that rides on the main one. It sags further under
 // a steady pull, goes further at the end of a swing and rings on after it. It feels TIP_GAIN of what moves the main mass
 // and never pushes back. TIP_SWING leans it the way it has moved, in radians per metre.
@@ -44,6 +54,8 @@ const TIP_W = 2 * Math.PI * TIP_FREQ_HZ;
 // Ho, ho, ho: when each one starts, in seconds, and how hard. A laugh kicks the belly up and out and shakes the rest.
 export const LAUGH = [[0.02, 1], [0.36, 0.9], [0.70, 1.05], [1.12, 0.75]];
 const LAUGH_KICK = { belly: [0, 0.62, 0.42], pec_L: [0.05, 0.36, 0.10], pec_R: [-0.05, 0.36, 0.10],
+                     under: [0, 0.60, 0.36], side_L: [0.16, 0.24, 0.05], side_R: [-0.16, 0.24, 0.05],
+                     leg_L: [0.05, 0.14, 0.05], leg_R: [-0.05, 0.14, 0.05],
                      head: [0, 0.10, -0.05], chin: [0, 0, 0.36], bobble: [0.22, 0.25, 0] };
 const LAUGH_SECONDS = 1.9;
 // He breathes: a slow swell of the chest and belly, in metres and as a share of their size.
@@ -88,7 +100,7 @@ export function attach(model) {
                 toLocal: bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert(),
                 centre: bone.getWorldPosition(new THREE.Vector3()), w: 2 * Math.PI * type.hz,
                 x: new THREE.Vector3(), v: new THREE.Vector3(), y: new THREE.Vector3(), u: new THREE.Vector3(),
-                heading: new THREE.Vector3(), slow: 0 };
+                heading: new THREE.Vector3(), pull: new THREE.Vector3(), slow: 0 };
     if (tip) Object.assign(s, { tipP: tip.position.clone(), tipQ: tip.quaternion.clone(), tipToLocal: world.clone().invert() });
     springs.push(s);
     mass[name] = s;
@@ -138,9 +150,16 @@ function step(dt) {
     const speed = Math.max(0, -closing());
     heard(speed > BOINK_HARD, speed);
   }
+  for (const s of springs) s.pull.set(0, 0, 0);
+  for (const [one, other, k] of TIES) {
+    const a = mass[one], b = mass[other];
+    shift.subVectors(b.x, a.x).multiplyScalar(k);
+    a.pull.add(shift);
+    b.pull.sub(shift);
+  }
   for (const s of springs) {
     const { damping, travel, depth, pressIn } = s.type;
-    force.copy(drive);
+    force.copy(drive).add(s.pull);
     force.z *= depth;
     force.addScaledVector(s.x, -s.w * s.w * (1 + (s.x.length() / travel) ** 2)).addScaledVector(s.v, -2 * damping * s.w);
     if (s === mass.pec_L) force.addScaledVector(apart, push);

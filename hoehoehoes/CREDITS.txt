@@ -1,0 +1,21 @@
+# Credits
+
+**The idea and the first code** come from Booboink by SlimeCodex, https://github.com/SlimeCodex/Booboink, MIT licence
+(see LICENSE). This is a new character with a new model, new physics and new drawing code in the same spirit.
+
+**The man is invented.** No real person was scanned, traced or copied.
+
+**The body** starts from MakeHuman's base mesh, its adult male shapes and its rig, all dedicated to the public domain (CC0)
+in the project's current asset licence, https://github.com/makehumancommunity/makehuman. The files were taken from the
+Ubuntu package of MakeHuman 1.1.1, whose own notice puts the program under AGPL 3 and what it produces under CC0. The
+program itself is not used or included here. The pose, the muscles, the belly and everything finer were sculpted on top.
+
+**The skin** starts from two photographic textures that MakeHuman publishes under CC0 (old and middle-aged Caucasian male),
+cleaned, recoloured and given finer detail.
+
+**The room, velvet and leather** are from Poly Haven, https://polyhaven.com, all CC0: Christmas Photo Studio 02, Velour
+Velvet and Brown Leather.
+
+**three.js** draws the page, https://threejs.org, MIT licence, copyright three.js authors.
+
+Hair, clothes, piercings, treats, toys and every sound are made by code in this project.

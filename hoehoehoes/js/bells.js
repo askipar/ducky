@@ -6,7 +6,7 @@ import { drive } from "./physics.js";
 
 const GRAVITY = 9.81, STEP_HZ = 240, MAX_FORCE = 60;
 // All in metres: the ring's radius and wire, the bell's radius, and from the piercing to the middle of the bell.
-const RING = 0.0150, WIRE = 0.0016, BELL = 0.0092, REACH = 2 * RING + BELL + 0.0004;
+const RING = 0.0110, WIRE = 0.0013, BELL = 0.0088, REACH = 2 * RING + BELL + 0.0004;
 // The ring goes through the nipple this far from its middle, halfway up its side.
 const PIERCED_AT = 0.0064;
 // How close the ring may lie to the chest and to the line through the nipple, as the cosine of the angle between.

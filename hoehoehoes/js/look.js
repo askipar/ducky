@@ -3,12 +3,13 @@ import * as THREE from "../vendor/three/build/three.module.js";
 import { OFF, fade } from "./stage.js";
 
 const LOOK = {
-  skin: { color: 0xb5745e, roughness: 0.52, sheen: 0.24, sheenColor: 0xffc6a7, sheenRoughness: 0.6 },
+  skin: { color: 0xe6d3cc, roughness: 0.46, sheen: 0.20, sheenColor: 0xffc6a7, sheenRoughness: 0.6 },
   beard: { color: 0xb9b1a8, roughness: 0.9 },
   cloth: { color: 0x98061c, roughness: 0.76, sheen: 1, sheenColor: 0xff7986, sheenRoughness: 0.47 },
   fur: { color: 0xe4dcd6, roughness: 0.96 },
   belt: { color: 0x17110f, roughness: 0.42, envMapIntensity: 2.2 },
   gold: { color: 0xffbc44, metalness: 0.88, roughness: 0.24, envMapIntensity: 2.8 },
+  eyes: { color: 0xffffff, roughness: 0.18, vertexColors: true },
   glass: { color: 0x0a0b0d, metalness: 0.35, roughness: 0.07, envMapIntensity: 4.2 },
 };
 // Cloth, belt and beard are drawn a little nearer in depth only, in metres, so skin that bulges up around them cannot
@@ -70,20 +71,13 @@ vec3 bumped(vec3 n, float height, float strength) {
 // Light in the folds turns warm before it goes dark.
 vec3 folds(float light, vec3 power) { return pow(vec3(max(light, 0.001)), power); }`;
 
+// The colour comes from a photograph of skin. Here come the roots and the shade under the fur, and the light in the folds.
 const SKIN_COLOR = `
-float tone = 0.58 * lattice(vRest * 26.0).r + 0.42 * lattice(vRest.yzx * 74.0 + 5.0).g;
+float tone = lattice(vRest * 26.0).r;
 float grain = 0.55 * lattice(vRest.yzx * 260.0 + 11.0).r + 0.45 * lattice(vRest.zxy * 610.0 + 23.0).g;
-float freckles = 0.26 * spots(vRest * 92.0, 0.70, 0.17) + 0.55 * spots(vRest * 31.0, 0.86, 0.085);
-diffuseColor.rgb *= mix(vec3(1.06, 0.87, 0.84), vec3(0.95, 1.08, 1.09), tone) * (0.93 + 0.14 * grain);
-#ifdef NIPPLE
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.74, 0.46, 0.44), vBaked.b);
-#else
-  diffuseColor.rgb *= 1.0 - vec3(0.58, 0.75, 0.82) * freckles;
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.10, 0.60, 0.56), vBaked.b);
-  // the roots and the shade under the fur
-  diffuseColor.rgb *= 1.0 - vec3(0.30, 0.33, 0.34) * smoothstep(0.05, 1.0, vBaked.g);
-#endif
-diffuseColor.rgb *= folds(vBaked.r, vec3(0.82, 1.13, 1.25));`;
+diffuseColor.rgb *= mix(vec3(1.04, 0.95, 0.93), vec3(0.97, 1.04, 1.05), tone) * (0.95 + 0.10 * grain);
+diffuseColor.rgb *= 1.0 - vec3(0.36, 0.40, 0.42) * smoothstep(0.05, 0.9, vBaked.g);
+diffuseColor.rgb *= folds(vBaked.r, vec3(0.85, 1.18, 1.32));`;
 const SKIN_ROUGHNESS = "roughnessFactor += 0.15 * (grain - 0.5) + 0.06 * (tone - 0.5) + 0.2 * vBaked.g;";
 const SKIN_PORES = `
 vec3 pores = lattice(vRest * 1500.0).rgb - 0.5;
@@ -113,13 +107,11 @@ const PALE_COLOR = `
 float grain = lattice(vRest * 300.0).r - 0.5, tuft = lattice(vRest * 70.0).g - 0.5;
 diffuseColor.rgb *= (0.86 + 0.34 * tuft + 0.24 * grain) * folds(vBaked.r, vec3(1.25, 1.4, 1.5));`;
 const BRASS_COLOR = "diffuseColor.rgb *= mix(0.35, 1.0, vBaked.r);";
-// Dark at the top and lighter at the foot, as such lenses are.
-const GLASS_COLOR = "diffuseColor.rgb += vec3(0.10, 0.045, 0.02) * smoothstep(0.392, 0.352, vRest.y);";
 
 const DETAILS = {
   skin: { color: SKIN_COLOR, roughness: SKIN_ROUGHNESS, normal: SKIN_PORES },
   beard: { color: PALE_COLOR }, fur: { color: PALE_COLOR }, cloth: { color: VELVET_COLOR },
-  belt: { color: LEATHER_COLOR, normal: LEATHER_NORMAL }, gold: { color: BRASS_COLOR }, glass: { color: GLASS_COLOR },
+  belt: { color: LEATHER_COLOR, normal: LEATHER_NORMAL }, gold: { color: BRASS_COLOR }, glass: {}, eyes: { color: BRASS_COLOR },
 };
 
 // The legs fade out toward the bottom of a tall picture: the last line of every shader multiplies the colour, and
@@ -163,12 +155,15 @@ export function surface(mesh) {
 
 // Under ?off=shader every mesh gets its material with no detail code and no noise texture; under ?off=sheen, without
 // the sheen layer.
-export function materialFor(mesh) {
-  const { kind, lift } = surface(mesh), nipple = mesh.name.startsWith("nipple");
+export function materialFor(mesh, pictures) {
+  const { kind, lift } = surface(mesh);
   const { sheen, sheenColor, sheenRoughness, ...plain } = LOOK[kind];
   const layered = sheen && !OFF.has("sheen");
   const material = layered ? new THREE.MeshPhysicalMaterial(LOOK[kind]) : new THREE.MeshStandardMaterial(plain);
-  if (nipple) material.defines = { ...material.defines, NIPPLE: "" };
+  if (kind === "skin") {
+    Object.assign(material, { map: pictures.color, normalMap: pictures.normal });
+    material.normalScale.set(0.85, -0.85);
+  }
   material.name = kind;
   return finished(material, OFF.has("shader") ? null : DETAILS[kind], lift);
 }
