@@ -1,13 +1,14 @@
 // What moves him: fingers and the mouse that take hold of his flesh, taps, arrow keys, and the phone's motion sensor (shake
 // and tilt).
 import * as THREE from "../vendor/three/build/three.module.js";
-import { drive, laugh, nudge, touch, twitch } from "./physics.js";
+import { bat, drive, laugh, nudge, touch, twitch } from "./physics.js";
 import { camera, metresPerPixel } from "./stage.js";
 
 const SHAKE_GAIN = 1.5, TILT_GAIN = 0.35, GRAVITY_BLEND = 0.04, GRAVITY = 9.81;
 // A drag that starts beside him, or on something that does not wobble, shakes all of him by this share.
 const SHAKE_ALL = 0.45;
-// A tap is short and stays put. On the belly it makes him laugh, on the chest that side twitches.
+// A tap is short and stays put. On the belly it makes him laugh, on the chest that side twitches, and his hat's bobble gets
+// knocked about.
 const TAP_MS = 260, TAP_PX = 8, TICKLES = /^(belly|navel|under)/, TWITCHES = /^(pec|tip|inner|outer)/;
 const KEY_PUSH = 0.075, KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 // Android reports the reaction to gravity (+9.81 on the axis pointing up); iOS reports the opposite sign.
@@ -82,6 +83,7 @@ addEventListener("pointerup", (e) => {
   if (!hand?.hold || hand.far > TAP_PX || e.timeStamp - hand.at > TAP_MS) return;
   if (TICKLES.test(hand.hold.name)) laugh();
   else if (TWITCHES.test(hand.hold.name)) twitch(hand.hold.place.x > 0 ? 1 : -1);
+  else if (hand.hold.name === "bobble") bat();
 });
 addEventListener("pointercancel", (e) => letGo(e.pointerId));
 addEventListener("blur", () => [...hands.keys()].forEach(letGo));

@@ -9,13 +9,17 @@
 import * as THREE from "../vendor/three/build/three.module.js";
 import { sensor } from "./input.js";
 import { drive } from "./physics.js";
-import { SkinPoints, SkinSheet } from "./skinpoints.js";
+import { SkinPlane, SkinPoints, SkinSheet } from "./skinpoints.js";
 
-const GRAVITY = 9.81, STEP_HZ = 300, MOST_PULL = 80, ROUNDS = 3;
+const GRAVITY = 9.81, STEP_HZ = 300, MOST_PULL = 80;
+// Ring, bell and skin are put right one after another, again and again, until nothing moves farther than this, metres.
+const MOST_ROUNDS = 12, NEAR_ENOUGH = 0.0002;
 // Metres, as in metal.py: how thick the bell is, the ring at its foot where bead and loop are, and its bare wire; how far
-// the pellet can go from the middle of the bell; the hair that keeps them off the skin; the ball that stands for the
-// nipple, and how far in from the hole its middle is.
-const BELL = 0.0086, FOOT = 0.0024, WIRE = 0.0009, ROOM = 0.00575, HAIR = 0.0008, NIPPLE = 0.0048, DEEP = 0.0015;
+// the pellet can go from the middle of the bell; the hair that keeps them off the skin. Then how far round the hole the
+// nipple is looked for, how much of it counts as its top, and how far it reaches along the skin.
+const BELL = 0.0086, FOOT = 0.0024, WIRE = 0.0009, ROOM = 0.00575, HAIR = 0.0008, NIPPLE_NEAR = 0.0085, NIPPLE_TOP = 0.0015, BUMP = 0.0085;
+// Where the top of the belly is looked for: how far to either side of the hole, below it from here to there, and behind it.
+const BELLY_WIDE = 0.03, BELLY_FROM = 0.03, BELLY_TO = 0.12, BELLY_DEEP = 0.1;
 // What the ring weighs where the bell hangs and what the bell weighs, grams.
 const RING_WEIGHT = 1.2, BELL_WEIGHT = 2.4;
 // The share of their speed that they lose in a second: the ring in the skin, the bell on the wire. Then the grip of the
@@ -29,7 +33,7 @@ const TWIST_PULL = 95, TWIST_DRAG = 3.0, TWIST_KICK = 8, TWIST_MOST = 0.85;
 
 const vector = () => new THREE.Vector3();
 const hangers = [], pull = vector(), hole = vector(), line = vector(), shift = vector(), way = vector(), centre = vector();
-const loopWas = vector(), bellWas = vector(), tip = vector(), probe = vector();
+const loopWas = vector(), bellWas = vector(), hangs = vector(), tip = vector(), probe = vector();
 const axisX = vector(), axisY = vector(), axisZ = vector(), basis = new THREE.Matrix4(), turn = new THREE.Quaternion();
 const FORWARD = new THREE.Vector3(0, 0, 1), UPWARD = new THREE.Vector3(0, 1, 0);
 let heard = () => {};
@@ -81,13 +85,16 @@ export function trinkets(model, { parts }) {
   const loops = [left, right], ringRests = [], bellRests = [], pelletRests = [];
   for (const side of [0, 1]) {
     const at = holes[side], hang = vector().subVectors(loops[side], at), swing = vector().subVectors(middles[side], loops[side]);
+    const out = outOf(body, at), top = topOf(body, at, out);
     const h = { side, radius: hang.length() / 2, reach: swing.length(), hole: at.clone(), holeWas: at.clone(), line: vector(), lineWas: vector(),
-                out: outOf(body, at), speed: vector(), loop: loops[side].clone(), bell: middles[side].clone(), loopSpeed: vector(),
+                out, nipple: top.far, stands: vector(), stood: 0, stretched: 0, speed: vector(), loop: loops[side].clone(), bell: middles[side].clone(), loopSpeed: vector(),
                 bellSpeed: vector(), down: hang.clone().normalize(), round: 0, bead: 0, twist: 0, spin: 0,
                 pellet: swing.clone().setLength(ROOM), roll: vector() };
-    h.anchor = anchorOf(rings, body.skeleton, side, at, h.radius);
+    h.anchor = anchorOf(rings, body, side, at, h.radius, top.vertices);
+    h.stood = h.anchor.get(3, way).distanceTo(at);
     h.anchor.get(1, h.line).sub(h.anchor.get(2, way)).normalize();
-    h.chest = new SkinSheet(body, at, h.line, h.out);
+    h.chest = new SkinSheet(body, at, h.line, h.out, BUMP);
+    h.belly = bellyUnder(body, at);
     ringRests.push({ at, quaternion: hung(hang, h.line, new THREE.Quaternion()) });
     bellRests.push({ at: loops[side], quaternion: hung(swing, h.line, new THREE.Quaternion()) });
     pelletRests.push({ at: middles[side].clone().add(h.pellet), quaternion: new THREE.Quaternion() });
@@ -100,6 +107,22 @@ export function trinkets(model, { parts }) {
   return group;
 }
 
+// The top of the belly under a piercing, just below the fold of the chest, where the skin faces up again: when the belly
+// flies up it takes the bell along. Null if this body has no such place.
+function bellyUnder(body, at) {
+  const { position, normal } = body.geometry.attributes, top = [], out = vector();
+  for (let i = 0; i < position.count; i++) {
+    way.fromBufferAttribute(position, i).sub(at);
+    if (normal.getY(i) < 0.2 || Math.abs(way.x) > BELLY_WIDE || way.y > -BELLY_FROM || way.y < -BELLY_TO || way.z < -BELLY_DEEP) continue;
+    top.push({ i, x: way.x, y: way.y });
+    out.add(way.fromBufferAttribute(normal, i));
+  }
+  const half = top.reduce((sum, { y }) => sum + y, 0) / top.length, low = top.filter(({ y }) => y < half);
+  const patches = [top.filter(({ y }) => y >= half), low.filter(({ x }) => x > 0), low.filter(({ x }) => x <= 0)];
+  if (patches.some((patch) => !patch.length)) return null;
+  return new SkinPlane(body, patches.map((patch) => patch.map(({ i }) => i)), out.normalize());
+}
+
 // The way out of the chest round a piercing: the mean of the skin's normals.
 function outOf(body, at) {
   const { position, normal } = body.geometry.attributes, sum = vector();
@@ -109,9 +132,24 @@ function outOf(body, at) {
   return sum.normalize();
 }
 
-// Three points of the skin at a piercing: the hole's middle, and a little to his left and to his right along it. The
-// ring's own points there know how the skin at their place moves.
-function anchorOf(rings, skeleton, side, at, radius) {
+// The vertices of the skin that make up the top of the nipple, and how far from the hole the last of them is.
+function topOf(body, at, out) {
+  const { position } = body.geometry.attributes, far = new Float32Array(position.count);
+  let nearest = Infinity, highest = -Infinity;
+  for (let i = 0; i < far.length; i++) {
+    far[i] = way.fromBufferAttribute(position, i).distanceTo(at);
+    nearest = Math.min(nearest, far[i]);
+  }
+  const near = [], reach = Math.max(NIPPLE_NEAR, nearest), high = (i) => way.fromBufferAttribute(position, i).sub(at).dot(out);
+  far.forEach((d, i) => { if (d <= reach) near.push(i); });
+  for (const i of near) highest = Math.max(highest, high(i));
+  const vertices = near.filter((i) => high(i) > highest - NIPPLE_TOP);
+  return { vertices, far: Math.max(...vertices.map((i) => far[i])) };
+}
+
+// Four points of the skin at a piercing: the hole's middle, a little to his left and to his right along it, and the middle
+// of the nipple's top. The ring's own points at the hole know how the skin at their place moves.
+function anchorOf(rings, body, side, at, radius, top) {
   const { position } = rings.geometry.attributes, item = rings.geometry.getAttribute("_item"), some = [[], [], []];
   for (let i = 0; i < position.count; i++) {
     if (item.getX(i) !== side || way.fromBufferAttribute(position, i).distanceTo(at) > 0.55 * radius) continue;
@@ -119,9 +157,10 @@ function anchorOf(rings, skeleton, side, at, radius) {
     if (Math.abs(x) < 0.15 * radius) some[0].push(i);
     else if (Math.abs(x) > 0.3 * radius) some[x > 0 ? 1 : 2].push(i);
   }
-  const points = new SkinPoints(skeleton, 3);
+  const points = new SkinPoints(body.skeleton, 4);
   some.forEach((vertices, k) => vertices.forEach((i) => points.add(k, rings.geometry, i, 1 / vertices.length)));
   at.toArray(points.rest, 0);
+  for (const i of top) points.add(3, body.geometry, i, 1 / top.length);
   return points.pack();
 }
 
@@ -131,10 +170,14 @@ export function swing(dt) {
     h.lineWas.copy(h.line);
     h.anchor.follow();
     h.chest.follow();
+    h.belly?.follow();
     h.anchor.get(0, h.hole);
     h.anchor.get(1, h.line).sub(h.anchor.get(2, way)).normalize();
     h.chest.outside(h.hole, "hole");
     h.out.copy(h.chest.normal);
+    const high = h.anchor.get(3, h.stands).sub(h.hole).length();
+    h.stands.divideScalar(high || 1);
+    h.stretched = Math.max(0, high - h.stood);
     let strike = 0;
     if (dt > 0) {
       // the sensor's reading holds both gravity and the phone's own movement
@@ -155,30 +198,37 @@ export function swing(dt) {
 
 // Moves a ring and its bell on by t seconds, `part` of the way through the frame. Returns how hard the pellet struck.
 function step(h, t, part) {
-  const { loop, bell, loopSpeed, bellSpeed, chest } = h;
+  const { loop, bell, loopSpeed, bellSpeed, chest, belly } = h;
   hole.lerpVectors(h.holeWas, h.hole, part);
   line.lerpVectors(h.lineWas, h.line, part).normalize();
   // the chest is known as it is at the end of the frame; until then it is this far behind
   shift.subVectors(h.hole, hole);
+  belly?.between(part);
   loopWas.copy(loop);
   bellWas.copy(bell);
   loop.addScaledVector(loopSpeed.addScaledVector(pull, t), t);
   bell.addScaledVector(bellSpeed.addScaledVector(pull, t), t);
-  let pressed = 0;
-  for (let round = 0; round < ROUNDS; round++) {
+  let pressed = 0, off = Infinity;
+  for (let round = 0; round < MOST_ROUNDS && off > NEAR_ENOUGH; round++) {
     onRing(h);
     way.subVectors(bell, loop);
     const far = way.length(), share = (far - h.reach) / far / (1 / RING_WEIGHT + 1 / BELL_WEIGHT);
     loop.addScaledVector(way, share / RING_WEIGHT);
     bell.addScaledVector(way, -share / BELL_WEIGHT);
-    pressed += lift(chest, bell, BELL + HAIR, "bell");
-    lift(chest, loop, FOOT + HAIR, "loop");
-    // the bell cannot go through the nipple either
-    tip.copy(hole).addScaledVector(h.out, -DEEP);
+    hangs.copy(bell);
+    if (belly) pressed += lift(belly, bell, BELL + HAIR, bell);
+    pressed += lift(chest, bell, BELL + HAIR, probe.copy(bell).add(shift), "bell");
+    lift(chest, loop, FOOT + HAIR, probe.copy(loop).add(shift), "loop");
+    // the bell cannot go through the nipple either, however far that is stretched
+    way.subVectors(bell, hole);
+    tip.copy(hole).addScaledVector(h.stands, THREE.MathUtils.clamp(way.dot(h.stands), 0, h.stretched));
     way.subVectors(bell, tip);
-    if (way.length() < BELL + NIPPLE) bell.copy(tip).add(way.setLength(BELL + NIPPLE));
+    if (way.length() < BELL + h.nipple) bell.copy(tip).add(way.setLength(BELL + h.nipple));
+    off = Math.max(Math.abs(far - h.reach), hangs.distanceTo(bell));
   }
   onRing(h);
+  // whatever pushes it, the bell stays on its ring
+  bell.copy(loop).add(way.subVectors(bell, loop).setLength(h.reach));
   loopSpeed.subVectors(loop, loopWas).divideScalar(t);
   bellSpeed.subVectors(bell, bellWas).divideScalar(t);
   loopSpeed.lerp(h.speed, 1 - Math.exp(-RING_DRAG * t));
@@ -195,11 +245,12 @@ function step(h, t, part) {
   return rattle(h, t);
 }
 
-// Moves a point out of the chest until it is `room` from the skin. Returns how far that was.
-function lift(chest, point, room, name) {
-  const deep = room - chest.outside(probe.copy(point).add(shift), name);
+// Moves a point out of a piece of skin until it is `room` from it. `seen` is where the point is as that skin sees it.
+// Returns how far that was.
+function lift(skin, point, room, seen, name) {
+  const deep = room - skin.outside(seen, name);
   if (deep <= 0) return 0;
-  point.addScaledVector(chest.normal, deep);
+  point.addScaledVector(skin.normal, deep);
   return deep;
 }
 

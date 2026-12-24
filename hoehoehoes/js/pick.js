@@ -1,8 +1,9 @@
 // Finds what a ray from the eye meets on him. Every mesh is thinned once to a point every few millimetres; a ray takes the
 // nearest of them to the eye that it passes, where they are now, not where they were at rest.
 
-// How far apart the points are, how near a ray has to pass, and how far skin may be from its place, metres.
-const APART = 0.009, TOUCH = 0.014, STRAY = 0.22;
+// How far apart the points are, how near a ray has to pass, and how far skin may be from its place, metres. The box that he
+// fits in, a corner of it and its size, metres.
+const APART = 0.009, TOUCH = 0.014, STRAY = 0.22, CORNER = [-0.6, -1.0, -0.4], SIZE = [1.2, 1.8, 0.9];
 
 // The numbers of a vertex attribute as plain floats, however the model file keeps them.
 export function plain(attribute) {
@@ -15,13 +16,15 @@ export function plain(attribute) {
 
 export class Picker {
   constructor(meshes) {
-    this.coats = meshes.map((mesh) => {
-      const { position, skinIndex, skinWeight } = mesh.geometry.attributes, all = plain(position), seen = new Set(), kept = [];
-      const cell = (value) => Math.floor(value / APART) + 512;
-      for (let v = 0; v < position.count; v++) {
-        const key = (cell(all[3 * v]) * 1024 + cell(all[3 * v + 1])) * 1024 + cell(all[3 * v + 2]);
-        if (seen.has(key)) continue;
-        seen.add(key);
+    // which mesh last had a point in each little cube of the box
+    const [wide, high, deep] = SIZE.map((size) => Math.ceil(size / APART)), taken = new Uint8Array(wide * high * deep);
+    this.coats = meshes.map((mesh, m) => {
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes, all = plain(position), kept = [];
+      for (let v = 0, j = 0; j < all.length; v++, j += 3) {
+        const x = Math.floor((all[j] - CORNER[0]) / APART), y = Math.floor((all[j + 1] - CORNER[1]) / APART), z = Math.floor((all[j + 2] - CORNER[2]) / APART);
+        const cube = (x * high + y) * deep + z;
+        if (x < 0 || y < 0 || z < 0 || x >= wide || y >= high || z >= deep || taken[cube] === m + 1) continue;
+        taken[cube] = m + 1;
         kept.push(v);
       }
       const place = new Float32Array(3 * kept.length), joints = new Uint16Array(4 * kept.length), shares = new Float32Array(4 * kept.length);
@@ -34,6 +37,17 @@ export class Picker {
       });
       return { mesh, kept, place, joints, shares };
     });
+  }
+
+  // The vertex of a mesh nearest to a place, at rest.
+  nearest(mesh, { x, y, z }) {
+    const { kept, place } = this.coats.find((coat) => coat.mesh === mesh);
+    let nearest = Infinity, v = 0;
+    for (let i = 0, j = 0; i < kept.length; i++, j += 3) {
+      const far = (place[j] - x) ** 2 + (place[j + 1] - y) ** 2 + (place[j + 2] - z) ** 2;
+      if (far < nearest) [nearest, v] = [far, kept[i]];
+    }
+    return v;
   }
 
   // { mesh, v, along }: the vertex it meets and how far that is from the eye, or null.

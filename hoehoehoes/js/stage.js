@@ -63,7 +63,7 @@ const shot = { target: new THREE.Vector3(0, -0.075, 0.1), raise: 0.05, fov: 18, 
 const WANDER_X = 0.36, WANDER_Y = 0.60, DEPTH = 0.8;
 const ZOOM_MAX = 5, ZOOM_EASE = 10;
 // The legs fade out between these heights: a picture that shows more than his thighs would show their cut ends.
-const FADE_FROM = -0.78, FADE_TO = -0.93;
+const FADE_FROM = -0.78, FADE_TO = -0.93, DARK = 0.65;
 const SENSOR_WIDTH = 320;
 export const camera = new THREE.PerspectiveCamera(shot.fov, 1, 0.1, 10);
 
@@ -221,6 +221,7 @@ function fairyLights({ disc, lights }) {
     spots.set([x, 1 - y, chance, bright * (0.35 + 0.65 * ((i * 0.381966) % 1))], 4 * i);
   });
   geometry.setAttribute("spot", new THREE.InstancedBufferAttribute(spots, 4));
+  geometry.instanceCount = lights.length;
   const mesh = sheet({
     vertexShader: `
 uniform vec4 uWindow;
@@ -249,7 +250,8 @@ void main() {
   mesh.renderOrder = 11;
 }
 
-// The finish: the set drawn again over the ends of his legs, corners a little darker, and grain.
+// The finish: the set drawn again over the ends of his legs, which sink into the dark there, corners a little darker, and
+// grain. DARK is how much of the light is gone at the bottom, on phones held upright, whose windows go on below his legs.
 const finish = sheet({
   vertexShader: CORNER.replace("1.0, 1.0);", "0.0, 1.0);"),
   fragmentShader: `${SET_CODE}
@@ -266,6 +268,7 @@ void main() {
   gl_FragColor = vec4(gone > 0.0 ? setAt(vPlace) : vec3(0.0), 1.0);
   #include <colorspace_fragment>
   float far = dot(vCorner, vCorner), dim = 1.0 - uVignette * far * far * 0.25;
+  dim *= 1.0 - ${DARK} * (1.0 - smoothstep(uFade.y, uFade.x + 0.35 * (uFade.x - uFade.y), gl_FragCoord.y));
   vec2 at = gl_FragCoord.xy + floor(fract(uTime * 9.7) * 24.0) * vec2(37.0, 17.0);
   float dark = uVignette * 0.09 * speck(at), light = uVignette * 0.035 * speck(at + 71.0);
   gl_FragColor = vec4(gl_FragColor.rgb * gone * dim + light, kept * dim * (1.0 - dark));
@@ -291,7 +294,7 @@ function applyQuality() {
   strands.share = level.hair;
   for (const listen of strands.listeners) listen(level.hair);
   const pixels = OFF.has("shadow") ? 0 : level.shade;
-  sizeShade(pixels);
+  sizeShade(pixels, level.shading);
   if (shading.level !== level.shading || shading.shade !== pixels > 0) {
     Object.assign(shading, { level: level.shading, shade: pixels > 0 });
     for (const listen of shading.listeners) listen(level.shading);

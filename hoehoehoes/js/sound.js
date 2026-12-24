@@ -5,7 +5,7 @@
 //
 //   playBoink(speed, where)   something soft is struck or meets something soft: how fast, in metres a second, and on what,
 //                             from high to low "chest", "thigh" or "belly"
-//   playSlap(speed)           the belly comes down on belt and thighs
+//   playSlap(speed)           the belly comes down on belt and thighs: a smack, and its own low boink under it
 //   ringBell(speed, side)     the loose ball knocks against its bell: side 1 his left, -1 his right
 //   playLaugh()               ho ho ho, in time with LAUGH of physics.js
 //
@@ -69,8 +69,8 @@ const FIRST = [["chest", 1], ["bell_left", 1], ["bell_right", 1], ["laugh", 0], 
 const HALF_RATE = 24000, SLICE_MS = 4, REST_MS = 7;
 // How much of the room is heard; how loud all of it is; seconds to turn it on and off without a click.
 const ROOM = 0.34, LOUD = 0.85, TURN_S = 0.04;
-// The speeds that count as the hardest boink, slap and knock, in metres a second, and the shortest time between two.
-const FULL = { boink: 1.7, slap: 2.0, knock: 0.7 }, GAP = { boink: 0.10, slap: 0.16, knock: 0.028 };
+// The usual speeds of a boink, a slap and a knock, in metres a second, and the shortest time between two.
+const USUAL = { boink: 0.45, slap: 0.7, knock: 0.35 }, GAP = { boink: 0.10, slap: 0.16, knock: 0.028 };
 
 const button = document.getElementById("sound");
 const alive = new Set(), waiting = [], listeners = [], next = {};
@@ -117,10 +117,16 @@ function bufferOf(sampleRate, ...channels) {
 function work() {
   const until = performance.now() + SLICE_MS;
   while (waiting.length && performance.now() < until) {
-    const job = waiting[0], { done, value } = (job.steps ??= job.start()).next();
-    if (!done) continue;
+    const job = waiting[0];
+    try {
+      const { done, value } = (job.steps ??= job.start()).next();
+      if (!done) continue;
+      job.done(value);
+    } catch (error) {
+      // one that fails stays silent and does not hold up the others
+      console.error("a sound could not be made:", error);
+    }
     waiting.shift();
-    job.done(value);
   }
   busy = on && waiting.length > 0;
   if (busy) setTimeout(work, REST_MS);
@@ -181,26 +187,29 @@ function free(kind, key = kind) {
   return true;
 }
 
-const share = (speed, full) => Math.min(1, Math.max(0, speed / full));
+// How hard something was at a speed, from 0 to 1: about two thirds at the usual one, and slowly nearer to 1 above it.
+const hardness = (kind, speed) => 1 - Math.exp(-Math.max(0, speed) / USUAL[kind]);
 const step = (hard) => (hard < 0.36 ? 0 : hard < 0.72 ? 1 : 2);
 const about = (spread) => 1 + spread * (Math.random() * 2 - 1);
 
 export function playBoink(speed, where = "chest") {
   if (!free("boink")) return;
-  const hard = share(speed, FULL.boink), thigh = where === "thigh";
-  play(where === "chest" ? "chest" : "belly", { take: step(hard), gain: 0.20 + 0.50 * hard, rate: about(0.03) * (thigh ? 1.18 : 1) });
+  const hard = hardness("boink", speed), thigh = where === "thigh";
+  play(where === "chest" ? "chest" : "belly", { take: step(hard), gain: 0.30 + 0.42 * hard, rate: (0.97 + 0.06 * hard) * about(0.02) * (thigh ? 1.18 : 1) });
 }
 
 export function playSlap(speed) {
   if (!free("slap")) return;
-  const hard = share(speed, FULL.slap);
-  play("slap", { take: step(hard), gain: 0.16 + 0.54 * hard, rate: about(0.05) });
+  const hard = hardness("slap", speed), take = step(hard);
+  play("slap", { take, gain: 0.14 + 0.50 * hard, rate: about(0.05) });
+  // and all that belly goes on wobbling
+  play("belly", { take, gain: 0.12 + 0.34 * hard, rate: (0.97 + 0.06 * hard) * about(0.02), at: now() + 0.015 });
 }
 
 export function ringBell(speed, side = 1) {
   if (!free("knock", side)) return;
-  const hard = share(speed, FULL.knock);
-  play(side > 0 ? "bell_left" : "bell_right", { take: step(hard), gain: 0.05 + 0.24 * hard ** 1.2, rate: about(0.004), pan: 0.35 * side });
+  const hard = hardness("knock", speed);
+  play(side > 0 ? "bell_left" : "bell_right", { take: step(hard), gain: 0.04 + 0.26 * hard ** 1.3, rate: about(0.004), pan: 0.35 * side });
 }
 
 export function playLaugh() {
@@ -243,11 +252,14 @@ function turn(to) {
   for (const fn of listeners) fn(on);
 }
 
-document.addEventListener("visibilitychange", () => {
+// Quiet while nobody looks. A phone call stops the sound, too, and it needs a touch to come back.
+function wake() {
   if (!on) return;
   if (document.hidden) context.suspend();
-  else context.resume();
-});
+  else if (context.state !== "running") context.resume().catch(() => {});
+}
+document.addEventListener("visibilitychange", wake);
+document.addEventListener("pointerdown", wake);
 
 if (button) {
   button.hidden = !window.AudioContext;

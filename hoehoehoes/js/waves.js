@@ -145,14 +145,14 @@ export function* pop(rate, { hz = 420 } = {}) {
   return level(out, 0.9);
 }
 
-// A photographer's camera: mirror up, shutter, mirror down, and the film winds on.
+// A photographer's camera: mirror up, shutter, mirror down, and the film winds on, tooth by tooth.
 export function* shutter(rate) {
-  const out = blank(rate, 0.24), random = dice(9), box = band(rate, 2500, 2080), blade = band(rate, 5700, 4960), ring = band(rate, 1750, 440);
+  const out = blank(rate, 0.24), random = dice(5), box = band(rate, 2500, 2080), blade = band(rate, 5700, 4960), ring = band(rate, 1750, 440), cog = band(rate, 3100, 1600);
   const since = (t, at, long) => (t < at ? 0 : exp(-(t - at) / long));
   yield* fill(out, rate, (t) => {
-    const hiss = random.even() * 2 - 1, mirror = since(t, 0, 0.002) + 0.77 * since(t, 0.1, 0.0026);
-    const cut = 0.51 * since(t, 0.02, 0.0013) + since(t, 0.088, 0.0013), winds = t < 0.1 ? 0 : sin(Math.PI * min(1, (t - 0.1) / 0.09)) * (0.5 + 0.5 * sin(TAU * 32 * t));
-    return 1.4 * box(hiss * mirror) + blade(hiss * (cut + 0.21 * winds)) + 0.17 * ring(hiss * mirror) + 0.45 * sin(TAU * 110 * t) * exp(-t / 0.018);
+    const hiss = random.even() * 2 - 1, mirror = since(t, 0, 0.002) + 0.77 * since(t, 0.1, 0.0026), cut = 0.51 * since(t, 0.02, 0.0013) + since(t, 0.088, 0.0013);
+    const u = (t - 0.12) / 0.09, tooth = (2.88 * u) % 1, winds = u < 0 || u > 1 ? 0 : min(1, 8 * u, 8 * (1 - u)) * exp(-5 * tooth);
+    return 1.4 * box(hiss * mirror) + 0.17 * ring(hiss * mirror) + blade(hiss * cut) + 0.21 * cog(hiss * winds) + 0.45 * sin(TAU * 110 * t) * exp(-t / 0.018);
   });
   return level(out, 0.85);
 }
@@ -171,21 +171,20 @@ export function* snow(rate, { take = 1 } = {}) {
   return level(out, 0.85);
 }
 
-// Wind round a house, in gusts, whistling a little when it blows hard. Goes round and round.
-export function* wind(rate, { take = 1 } = {}) {
-  const seconds = 9, out = blank(rate, seconds), random = dice(take), gust = wander(random, 0.3, seconds), flurry = wander(random, 5.35, seconds), veer = wander(random, 1.1, seconds);
-  const body = band(rate, 270, 265), whistle = band(rate, 960, 24), upper = band(rate, 1900, 48), leaves = band(rate, 2000, 2000), low = band(rate, 126, 126), heavy = dull(rate, 120);
+// Wind round a house, in gusts: the harder it blows, the higher it howls and whistles. Goes round and round.
+export function* wind(rate) {
+  const seconds = 11.5, out = blank(rate, seconds), random = dice(33), gust = wander(random, 0.3, seconds), flurry = wander(random, 3.6, seconds), veer = wander(random, 0.9, seconds);
+  const howl = band(rate, 550, 385), whistle = band(rate, 850, 60), low = band(rate, 152, 152), hiss = band(rate, 1700, 1500), heavy = dull(rate, 233);
   let blow = 0.5;
   yield* fill(out, rate, (t, i) => {
     if (i % 64 === 0) {
-      blow = max(0.05, 0.55 + 0.45 * gust(t) + 0.07 * flurry(t));
-      const pitch = 120 + 275 * blow, note = 785 + 322 * blow + 40 * veer(t);
-      body.tune(pitch, 0.98 * pitch);
-      whistle.tune(note, note / 40);
-      upper.tune(1.98 * note, note / 20);
+      blow = max(0.05, 0.55 + 0.41 * gust(t) + 0.08 * flurry(t));
+      const hz = 324 + 450 * blow, gap = 480 + 620 * blow + 40 * veer(t);
+      howl.tune(hz, 0.7 * hz);
+      whistle.tune(gap, gap / 14);
     }
-    const hiss = random.even() * 2 - 1, x = heavy(hiss);
-    return blow ** 2.16 * (0.456 * body(x) + blow * (1.01 * whistle(x) + 0.30 * upper(x)) + 0.087 * blow ** 1.5 * leaves(hiss)) + 0.68 * blow * low(x);
+    const air = random.even() * 2 - 1, x = heavy(air);
+    return 1.65 * howl(x) * blow ** 1.4 + 0.425 * low(x) * blow + (whistle(x) + 0.02 * hiss(air)) * blow ** 2.4;
   });
   return seamless(out, rate, 0.8, 1.5);
 }

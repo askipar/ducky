@@ -8,7 +8,7 @@
 // a coarser shade; 2, for the slowest devices, no moving shade and every lamp a ball of light.
 import * as THREE from "../vendor/three/build/three.module.js";
 import { GLOSS_CODE, LAMP_CODE, lamps } from "./lamps.js";
-import { SHADE_CODE, hangShade, shade, throwsShade } from "./shade.js";
+import { METAL_SHADE_CODE, SHADE_CODE, hangShade, keepShare, shade, throwsShade } from "./shade.js";
 import { dress, shading } from "./stage.js";
 
 // ---- shared by all of them
@@ -17,6 +17,11 @@ import { dress, shading } from "./stage.js";
 // (model/mooboink/rig.py). The nine numbers of that bend turn the normals.
 const VERTEX = `
 ${LAMP_CODE}
+#ifdef SHADE
+${SHADE_CODE}
+// How much of the key light gets here, now and when the light was baked.
+varying vec2 vKeyed;
+#endif
 #include <skinning_pars_vertex>
 attribute vec3 _slope0, _slope1, _slope2, _slope3;
 #ifdef OWN_LIGHT
@@ -49,6 +54,11 @@ void main() {
   vRestAt = position;
   vRestNormal = normal;
   for (int i = 0; i < LAMPS; i++) vFlow[i] = lampFlow(i, at);
+  #ifdef SHADE
+  vKeyed = vec2(keyedThen());
+  // nobody sees the back of him
+  if (dot(vNormal, normalize(cameraPosition - at)) > -0.25) vKeyed.x = keyShare(uShade, at, vNormal);
+  #endif
   #ifdef CHART
   vUv = uv;
   #endif
@@ -65,7 +75,10 @@ const FRAGMENT = `
 ${LAMP_CODE}
 ${GLOSS_CODE}
 #ifdef SHADE
-${SHADE_CODE}
+varying vec2 vKeyed;
+#ifdef UNDER_METAL
+${METAL_SHADE_CODE}
+#endif
 #endif
 #ifdef OWN_LIGHT
 varying vec3 vLight;
@@ -96,8 +109,8 @@ vec3 softLight(vec3 baked, vec3 keyWas, vec3 othersWas, vec3 keyNow, vec3 others
   vec3 all = keyNow + othersNow;
   float keyedThen = 1.0;
   #ifdef SHADE
-  keyed = keyShare(uShade, vAt, normalize(vNormal));
-  keyedThen = keyShare(uShadeRest, vRestAt, normalize(vRestNormal));
+  keyed = vKeyed.x;
+  keyedThen = vKeyed.y;
   #ifdef UNDER_METAL
   vec2 bare = pastMetal(vAt, normalize(vNormal));
   keyed *= bare.x;
@@ -112,6 +125,9 @@ vec3 softLight(vec3 baked, vec3 before, vec3 n) {
   return softLight(baked, keyOn(before), othersOn(before), keyOn(n), othersOn(n));
 }
 
+// How far a lamp has risen over the surface itself. The bumps that n knows stand in one another's way when it is low.
+float risen(int i) { return smoothstep(-0.05, 0.20, dot(normalize(vFlow[i]), normalize(vNormal))); }
+
 // The highlights of the four lamps on a surface of one roughness. MATT things can do with balls of light at the front.
 vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
   #if LEVEL == 2
@@ -123,7 +139,8 @@ vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
   #else
   vec3 key = lampShine(0, vAt, n, v, alpha, f0), others = lampShine(1, vAt, n, v, alpha, f0);
   #endif
-  others += lampShine(2, vAt, n, v, alpha, f0) + lampShine(3, vAt, n, v, alpha, f0);
+  key *= risen(0);
+  others = others * risen(1) + lampShine(2, vAt, n, v, alpha, f0) * risen(2) + lampShine(3, vAt, n, v, alpha, f0) * risen(3);
   #endif
   return (key * keyed + others) * open;
 }
@@ -167,7 +184,7 @@ function material(mesh, main, uniforms = {}, { defines = {}, ...options } = {}) 
   const values = Object.fromEntries(Object.entries(uniforms).map(([name, value]) => [name, { value }]));
   const one = new THREE.ShaderMaterial({
     name: mesh.userData.part, vertexShader: VERTEX, fragmentShader: FRAGMENT + main + FINISH,
-    uniforms: { ...lamps, ...shade, ...values }, defines: { ...levels(), ...has, ...defines }, ...options,
+    uniforms: { ...lamps, ...shade, uKeyedThen: keepShare(mesh), ...values }, defines: { ...levels(), ...has, ...defines }, ...options,
   });
   made.add(one);
   return one;
@@ -181,39 +198,74 @@ function repeating(texture) {
 
 // ---- skin
 
-// Two normals: n with every pore, and wide with only the bumps that light.py saw when it baked, which are larger than a
-// BROAD-th of the chart. Light spreads inside skin before it comes out again, red the farthest, so what is matt in it
-// sees the small bumps less than what shines; SHARP says how much of them each colour keeps.
+// Three normals: wide with only the bumps that light.py saw when it baked, which are larger than a BROAD-th of the chart;
+// matt with all that his pictures hold; and n with every pore. Light spreads inside skin before it comes out again, red
+// the farthest, so the light from inside sees small bumps less than what shines; SHARP is how much each colour keeps.
 const SKIN = `
 #define BROAD 360.0
 #define SHARP vec3(0.25, 0.55, 0.75)
-uniform sampler2D uColor, uNormal, uDetail, uLight;
+#define OIL 0.25
+#define OILY 0.35
+#define THROUGH vec3(0.70, 0.12, 0.05)
+#define DOWN 0.10
+uniform sampler2D uColor, uNormal, uDetail, uLight, uPores;
 uniform float uLightScale;
+
+// Creases and pores finer than his own pictures hold, for close up: which way they face, and how open they are. Two layers
+// at an angle, the second larger, so that nobody sees it repeat.
+#define PORES 78.0
+#define PORES_DEEP 0.65
+const mat2 SECOND = mat2(0.52, 0.31, -0.31, 0.52);
+vec3 pores() {
+  vec3 a = texture2D(uPores, vUv * PORES).xyz, b = texture2D(uPores, SECOND * vUv * PORES).xyz;
+  return vec3(((a.xy * 2.0 - 1.0) + (b.xy * 2.0 - 1.0) * SECOND * 1.65) * PORES_DEEP, a.z * b.z);
+}
 
 void main() {
   vec3 v = normalize(cameraPosition - vAt), facing = normalize(vNormal), rest = normalize(vRestNormal);
   vec2 size = vec2(textureSize(uNormal, 0)), dx = dFdx(vUv) * size, dy = dFdy(vUv) * size;
   float level = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
   vec3 fine = texture2D(uNormal, vUv).xyz * 2.0 - 1.0;
+  // where bumps are too small for a pixel their normals average out shorter, and the skin is rougher instead
+  float whole = clamp(length(fine), 0.7, 1.0), pits = 1.0, near = 0.0;
+  vec3 polished = fine;
+  #if LEVEL == 0
+  vec3 tiny = pores();
+  polished.xy += tiny.xy;
+  fine.xy += 0.3 * tiny.xy;
+  pits = tiny.z;
+  near = clamp(0.5 - 0.5 * level, 0.0, 1.0);
+  #endif
   vec3 broad = textureLod(uNormal, vUv, max(level, log2(size.x / BROAD))).xyz * 2.0 - 1.0;
   mat3 frame = chartFrame(vAt, facing);
-  vec3 n = normalize(frame * fine), wide = normalize(frame * broad), before = normalize(chartFrame(vRestAt, rest) * broad);
+  vec3 matt = normalize(frame * fine), n = normalize(frame * polished), wide = normalize(frame * broad);
+  vec3 before = normalize(chartFrame(vRestAt, rest) * broad);
 
   vec3 detail = texture2D(uDetail, vUv).rgb, color = texture2D(uColor, vUv).rgb, baked = texture2D(uLight, vUv).rgb;
   baked *= baked * uLightScale;
-  vec3 soft = softLight(baked, keyOn(before), othersOn(before), mix(keyOn(wide), keyOn(n), SHARP), mix(othersOn(wide), othersOn(n), SHARP));
+  vec3 soft = softLight(baked, keyOn(before), othersOn(before), mix(keyOn(wide), keyOn(matt), SHARP), mix(othersOn(wide), othersOn(matt), SHARP));
 
-  // where bumps are too small for a pixel their normals average out shorter, and the skin is rougher instead
-  float whole = clamp(length(fine), 0.7, 1.0), rough = detail.r, alpha = sqrt(rough * rough * rough * rough + 2.0 * (1.0 - whole) / whole);
-  float nv = max(dot(n, v), 0.02);
+  // close up the pores show, and what is between them is smoother than the whole
+  float rough = detail.r * (1.0 - 0.2 * near), alpha = sqrt(rough * rough * rough * rough + 2.0 * (1.0 - whole) / whole);
+  float nv = max(dot(n, v), 0.02), edge = 1.0 - max(dot(wide, v), 0.0);
   vec3 f0 = vec3(0.028);
   vec2 far = roomShare(rough, nv);
-  vec3 shine = shineOf(n, v, alpha, f0) + roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
-  gl_FragColor = vec4(color * soft * (1.0 - f0 * far.x - far.y) + shine, 1.0);
+  vec3 shine = shineOf(n, v, alpha, f0);
+  #if LEVEL == 0
+  // a film of oil on the skin that is smoother than the skin
+  shine = mix(shine, lampShine(0, vAt, n, v, max(OILY * alpha, 0.05), f0) * (keyed * open), OIL);
+  #endif
+  shine += roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
+
+  // what is as thin as an ear glows red when a lamp stands behind it; fine down catches light at every edge
+  vec3 behind = vec3(0.0);
+  for (int i = 0; i < LAMPS; i++) behind += uLampGlow[i] * gathered(vFlow[i], -facing);
+  vec3 glow = color * behind * smoothstep(0.45, 0.95, detail.b) * THROUGH, down = (soft + 0.3 * behind * open) * (DOWN * edge * edge * edge);
+  gl_FragColor = vec4(color * soft * ((1.0 - f0 * far.x - far.y) * mix(0.72, 1.0, pits)) + shine * pits + glow + down, 1.0);
 `;
 
-const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, skin_light } }) => material(mesh, SKIN, {
-  uColor: skin_color, uNormal: skin_normal, uDetail: skin_detail, uLight: skin_light, uLightScale: studio.light_scale,
+const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, skin_light, pores } }) => material(mesh, SKIN, {
+  uColor: skin_color, uNormal: skin_normal, uDetail: skin_detail, uLight: skin_light, uPores: repeating(pores), uLightScale: studio.light_scale,
 }, { defines: { MATT: "", UNDER_METAL: "" } });
 
 // ---- cloth, leather, metal, glass
@@ -257,7 +309,16 @@ float sheenShare(float x, float y) {
 void main() {
   vec3 v = normalize(cameraPosition - vAt), facing = normalize(vNormal), rest = normalize(vRestNormal);
   vec4 piece = texture2D(uPiece, vUv * uAcross);
-  vec3 n = normalize(chartFrame(vAt, facing) * relief(piece.xy, uDeep)), soft = softLight(lightHere(rest), rest, n);
+  vec3 slope = relief(piece.xy, uDeep), color = colorHere();
+  float tips = 1.0;
+  #if LEVEL == 0
+  // close up: the ends of the pile, which hangs down, so they are longer than wide
+  vec4 pile = texture2D(uPiece, vUv.yx * uAcross * vec2(6.1, 13.7));
+  slope.xy += (pile.yx * 2.0 - 1.0) * uDeep;
+  tips = clamp(1.0 + 3.0 * (pile.z - 0.5), 0.3, 1.9);
+  color *= mix(1.0, tips, 0.6);
+  #endif
+  vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(lightHere(rest), rest, n);
   float nv = clamp(dot(n, v), 0.02, 0.999);
   vec3 side = normalize(v - n * nv), other = cross(n, side);
   float a = (2.58126 * nv + 0.813703 * uFuzz) * uFuzz / (1.0 + 0.310327 * nv * nv + 2.60994 * nv * uFuzz);
@@ -271,10 +332,10 @@ void main() {
     haze += uLampGlow[i] * (wide * max(w.z, 0.0) * d * d * (i == 0 ? keyed : 1.0));
   }
   float share = sheenShare(nv, uFuzz);
-  gl_FragColor = vec4(colorHere() * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
+  gl_FragColor = vec4(color * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * tips) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
 `;
 
-// Leather, plastic, icing, wrapping paper: a colour under a gloss. With a piece of leather, that gives relief and gloss.
+// Leather, plastic, glass eyes: a colour under a gloss. With a piece of leather, that gives relief and gloss.
 const GLOSSY = `${SOLID}
 uniform float uDeep;
 uniform vec2 uRough;
@@ -328,10 +389,14 @@ void main() {
   gl_FragColor = vec4(shine, (1.0 - back) * 0.045);
 `;
 
-// What is under white fur and shows between its strands: tufts, darker toward their feet, that glow at the edges.
-const FLUFF = `${SOLID}
-float chance(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-float tufts(vec3 p) {
+// Lumps in space, 0 to 1, about one to each unit.
+const LUMPS = `
+float chance(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float lumps(vec3 p) {
   vec3 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
   vec4 low = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
@@ -340,9 +405,13 @@ float tufts(vec3 p) {
   vec4 q = mix(low, high, f.z);
   return mix(mix(q.x, q.y, f.x), mix(q.z, q.w, f.x), f.y);
 }
+`;
+
+// What is under white fur and shows between its strands: tufts, darker toward their feet, that glow at the edges.
+const FLUFF = `${SOLID}${LUMPS}
 void main() {
   vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal);
-  float deep = 0.65 * tufts(vRestAt * 260.0) + 0.35 * tufts(vRestAt * 700.0), edge = 1.0 - max(dot(n, v), 0.0);
+  float deep = 0.65 * lumps(vRestAt * 260.0) + 0.35 * lumps(vRestAt * 700.0), edge = 1.0 - max(dot(n, v), 0.0);
   vec3 soft = softLight(lightHere(rest), rest, n);
   gl_FragColor = vec4(colorHere() * soft * (0.45 + 0.55 * deep + 0.5 * edge * edge), 1.0);
 `;
@@ -366,7 +435,7 @@ const lens = (mesh) => {
 };
 
 const LOOKS = {
-  body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10]), eclair: glossy([0.62, 0.62]), glaze: glossy([0.17, 0.17]),
+  body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10]),
   belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.13, 1 / 0.13]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
   glasses: metal(0.13, 0.13, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
 };

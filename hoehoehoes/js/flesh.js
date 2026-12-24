@@ -235,14 +235,17 @@ export class Flesh {
     // the fastest that the belly has come down on it since someone last looked
     this.slap = 0;
     if (!belt) return;
-    const { position } = belt.geometry.attributes, wide = new Float64Array(SECTORS), high = new Float64Array(SECTORS).fill(-Infinity);
+    const points = plain(belt.geometry.attributes.position), wide = new Float64Array(SECTORS), high = new Float64Array(SECTORS).fill(-Infinity);
     let front = -Infinity, rear = Infinity;
-    for (let v = 0; v < position.count; v++) [front, rear] = [Math.max(front, position.getZ(v)), Math.min(rear, position.getZ(v))];
+    for (let j = 2; j < points.length; j += 3) {
+      front = Math.max(front, points[j]);
+      rear = Math.min(rear, points[j]);
+    }
     const middle = (front + rear) / 2, sector = (x, z) => Math.round((Math.atan2(x, z) / (2 * Math.PI) + 1) * SECTORS) % SECTORS;
-    for (let v = 0; v < position.count; v++) {
-      const x = position.getX(v), z = position.getZ(v) - middle, k = sector(x, z);
-      wide[k] = Math.max(wide[k], Math.hypot(x, z));
-      high[k] = Math.max(high[k], position.getY(v));
+    for (let j = 0; j < points.length; j += 3) {
+      const x = points[j], z = points[j + 2] - middle, k = sector(x, z);
+      wide[k] = Math.max(wide[k], Math.sqrt(x * x + z * z));
+      high[k] = Math.max(high[k], points[j + 1]);
     }
     const { place, names, weight, hold } = this;
     names.forEach((name, i) => {

@@ -10,12 +10,13 @@ const { ui, note, said, ho, sound, full, rotate, about, card, in: closer, out: f
   Object.fromEntries(["ui", "note", "said", "ho", "sound", "full", "rotate", "about", "card", "in", "out"].map((id) => [id, document.getElementById(id)]));
 const picture = renderer.domElement;
 picture.setAttribute("role", "img");
-picture.setAttribute("aria-label", "A big, bearded, very hairy Santa in a hat and red shorts, stuffed with presents and cinnamon rolls, in a Christmas photo studio.");
+picture.setAttribute("aria-label", "A big, bearded, very hairy Santa in a hat, red shorts and a belt, in a Christmas photo studio.");
 
 // He is ready: the studio light comes up, and the interface after it.
 export function lightsUp() {
   ui.inert = false;
   document.body.classList.add("lit");
+  say("Here he is.");
 }
 
 // Something went wrong: says what, and what to do about it, in the middle of the picture.

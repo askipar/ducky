@@ -1,4 +1,5 @@
-// Points that move with the skin as it is drawn, and a smooth piece of chest made of them that things can rest on.
+// Points that move with the skin as it is drawn, and two things made of them that others can rest on: a smooth sheet for the
+// chest and a plane for the top of the belly.
 import * as THREE from "../vendor/three/build/three.module.js";
 
 const { clamp } = THREE.MathUtils;
@@ -62,22 +63,78 @@ export class SkinPoints {
   }
 }
 
+// A broad round piece of skin, which is as good as flat to a thing as small as a bell: the plane through the middles of three
+// patches of vertices, moved out until it touches the outermost of them. It has no edge.
+export class SkinPlane {
+  // out: a way that points out of the body there.
+  constructor(mesh, patches, out) {
+    this.points = new SkinPoints(mesh.skeleton, 3);
+    patches.forEach((vertices, k) => vertices.forEach((i) => this.points.add(k, mesh.geometry, i, 1 / vertices.length)));
+    this.points.pack();
+    this.last = { at: new THREE.Vector3(), normal: out.clone() };
+    this.now = { at: new THREE.Vector3(), normal: out.clone() };
+    this.at = new THREE.Vector3();
+    this.normal = new THREE.Vector3();
+    this.over = 0;
+    // at rest, not as he happens to stand now
+    this.points.now.set(this.points.rest);
+    this.fit();
+    for (const i of patches.flat()) {
+      spare.fromBufferAttribute(mesh.geometry.attributes.position, i).sub(this.now.at);
+      this.over = Math.max(this.over, spare.dot(this.now.normal));
+    }
+    this.follow();
+    this.follow();
+  }
+
+  fit() {
+    const { at, normal } = this.now;
+    this.points.get(0, at);
+    du.subVectors(this.points.get(1, spare), at);
+    dv.subVectors(this.points.get(2, spot), at);
+    at.add(spare).add(spot).divideScalar(3);
+    spare.crossVectors(du, dv).normalize();
+    // out is the side that was out before
+    if (spare.dot(normal) < 0) spare.negate();
+    normal.copy(spare);
+  }
+
+  follow() {
+    this.last.at.copy(this.now.at);
+    this.last.normal.copy(this.now.normal);
+    this.points.follow();
+    this.fit();
+  }
+
+  // Goes `part` of the way from where it was a frame ago to where it is.
+  between(part) {
+    this.normal.lerpVectors(this.last.normal, this.now.normal, part).normalize();
+    this.at.lerpVectors(this.last.at, this.now.at, part).addScaledVector(this.normal, this.over);
+  }
+
+  // How far `point` is outside it; this.normal is the way out.
+  outside(point) {
+    return spare.subVectors(point, this.at).dot(this.normal);
+  }
+}
+
 // A net of COLUMNS by ROWS knots laid on the skin round a point, KNOT metres apart, with ABOVE rows higher than the
-// point, and the smooth sheet (a quadratic spline) that follows it. Inside BUMP of the point, where the nipple stands,
-// the net is drawn straight across.
-const COLUMNS = 9, ROWS = 12, KNOT = 0.006, ABOVE = 3, BUMP = 0.0085, MIDDLE = (COLUMNS - 1) / 2;
+// point, and the smooth sheet (a quadratic spline) that follows it. It is as wide as a ring with its bell can reach.
+const COLUMNS = 11, ROWS = 13, KNOT = 0.007, ABOVE = 5, MIDDLE = (COLUMNS - 1) / 2;
 
 export class SkinSheet {
-  // at: the point; along: a direction across the skin there; out: the way out of the body. All as at rest.
-  constructor(mesh, at, along, out) {
-    const down = new THREE.Vector3().crossVectors(out, along);
+  // at: the point; along: a direction across the skin there; out: the way out of the body. All as at rest. Within `bump`
+  // metres of the point, where a nipple stands, the net is drawn straight across.
+  constructor(mesh, at, along, out, bump) {
+    const down = new THREE.Vector3().crossVectors(out, along).normalize();
     if (down.y > 0) down.negate();
+    const across = new THREE.Vector3().crossVectors(down, out);
     this.points = new SkinPoints(mesh.skeleton, COLUMNS * ROWS);
-    const knots = this.lay(mesh.geometry, at, along, down.normalize(), out), open = [];
+    const knots = this.lay(mesh.geometry, at, across.multiplyScalar(Math.sign(across.dot(along))), down, out), open = [];
     knots.forEach((knot, n) => {
       const u = (n % COLUMNS - MIDDLE) * KNOT, v = (Math.floor(n / COLUMNS) - ABOVE) * KNOT;
-      if (!knot.face || Math.hypot(u, v) < BUMP) open.push(n);
-      else knot.face.forEach((vertex, k) => this.points.add(n, mesh.geometry, vertex, knot.amounts[k]));
+      knot.face?.forEach((vertex, k) => this.points.add(n, mesh.geometry, vertex, knot.amounts[k]));
+      if (!knot.face || Math.hypot(u, v) < bump) open.push(n);
     });
     this.bridge(open);
     this.points.pack();
@@ -88,16 +145,16 @@ export class SkinSheet {
 
   // For every knot the outermost face of the skin that lies over it, and the corners' shares there.
   lay(geometry, at, along, down, out) {
-    const { position } = geometry.attributes, index = geometry.index.array, flat = new Map();
+    const { position } = geometry.attributes, index = geometry.index.array, flat = [];
     for (let i = 0; i < position.count; i++) {
       spare.fromBufferAttribute(position, i).sub(at);
-      if (spare.length() < KNOT * (ROWS + 1)) flat.set(i, [spare.dot(along) / KNOT + MIDDLE, spare.dot(down) / KNOT + ABOVE, spare.dot(out)]);
+      if (spare.length() < KNOT * (ROWS + 1)) flat[i] = [spare.dot(along) / KNOT + MIDDLE, spare.dot(down) / KNOT + ABOVE, spare.dot(out)];
     }
     const knots = Array.from({ length: COLUMNS * ROWS }, () => ({ high: -Infinity }));
     for (let f = 0; f < index.length; f += 3) {
-      const a = flat.get(index[f]);
+      const a = flat[index[f]];
       if (!a) continue;
-      const b = flat.get(index[f + 1]), c = flat.get(index[f + 2]);
+      const b = flat[index[f + 1]], c = flat[index[f + 2]];
       if (!b || !c) continue;
       const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
       if (Math.abs(area) < 1e-9) continue;
@@ -117,7 +174,8 @@ export class SkinSheet {
   }
 
   // Knots over the nipple, or past the edge of the skin, take the mean of their neighbours, again and again. What comes of
-  // that is worked out as shares of the knots that have skin under them, and only then mixed.
+  // that is worked out as shares of the knots that have skin under them, and only then mixed. The nipple's are only laid
+  // flat: they go on moving with the skin under them.
   bridge(open) {
     const { rest, shares } = this.points, count = COLUMNS * ROWS, mixes = new Map(open.map((n) => [n, null]));
     const beside = open.map((n) => [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([i, j]) => [n % COLUMNS + i, Math.floor(n / COLUMNS) + j])
@@ -135,10 +193,12 @@ export class SkinSheet {
       });
     }
     for (const [n, mix] of mixes) {
+      const bare = !shares[n].size;
+      rest.fill(0, 3 * n, 3 * n + 3);
       mix?.forEach((amount, m) => {
         if (amount < 1e-5) return;
         for (let k = 0; k < 3; k++) rest[3 * n + k] += amount * rest[3 * m + k];
-        for (const [joint, share] of shares[m]) shares[n].set(joint, (shares[n].get(joint) ?? 0) + amount * share);
+        if (bare) for (const [joint, share] of shares[m]) shares[n].set(joint, (shares[n].get(joint) ?? 0) + amount * share);
       });
     }
   }

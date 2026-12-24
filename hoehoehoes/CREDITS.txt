@@ -18,4 +18,4 @@ Velvet and Brown Leather.
 
 **three.js** draws the page, https://threejs.org, MIT licence, copyright three.js authors.
 
-Hair, clothes, piercings, treats, toys and every sound are made by code in this project.
+Hair, clothes, piercings, toys and every sound are made by code in this project.

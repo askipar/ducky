@@ -1,6 +1,5 @@
-// What makes him move: runs the flesh in fixed steps, with the things that ride on it (belt, pockets, cheeks) and those
-// that swing from a joint (head, beard, the hat's bobble), makes him laugh and breathe, counts the boinks and jiggles,
-// and puts it all into the bones.
+// What makes him move: runs the flesh in fixed steps, with the things that ride on it (belt, the hems of the shorts, cheeks)
+// and those that swing from a joint (head, beard, the hat's bobble), makes him laugh and breathe, counts the boinks and jiggles, and puts it all into the bones.
 import * as THREE from "../vendor/three/build/three.module.js";
 import { Flesh, region, side } from "./flesh.js";
 import { Picker } from "./pick.js";
@@ -8,27 +7,22 @@ import { Picker } from "./pick.js";
 // A push is felt in full while it is gentle and never beyond HARDEST, metres per second squared.
 const STEP = 1 / 240, HARDEST = 30;
 // What rides along: which flesh carries it and from how far, how much still body holds it back, the spring between, how
-// far that goes before it stiffens, metres, how much of a push it feels, and whether it lies on him, so that it cannot
-// sink in. The parcels in his shorts each have a pace of their own, faster or slower by up to MIXED.
+// far that goes before it stiffens, metres, and how much of a push it feels. The hems hug the skin right under them and only
+// slide up and down on it.
 const RIDERS = {
   belt: { on: ["hip", "lap"], reach: 0.075, still: 0.70, hz: 5.0, loss: 0.40, far: 0.012, feel: 0.35 },
-  pocket: { on: ["hip", "outside", "thigh", "lap"], reach: 0.065, still: 0.12, hz: 3.3, loss: 0.20, far: 0.018, feel: 0.75, lies: true },
-  tuck: { on: ["under", "handle"], reach: 0.060, still: 0.90, hz: 3.9, loss: 0.16, far: 0.010, feel: 0.7, lies: true },
-  parcel: { on: ["lap", "hip", "thigh"], reach: 0.060, still: 0.35, hz: 3.6, loss: 0.10, far: 0.009, feel: 0.9, lies: true },
+  hem: { hugs: true, hz: 4.4, loss: 0.15, far: 0.003, feel: 0.4 },
   cheek: { on: [], reach: 0, still: 1, hz: 4.2, loss: 0.20, far: 0.008, feel: 0.8 },
 };
-const MIXED = 0.22, SINKS = 0.0015, HIPS_MIDDLE = 0.02;
-// Parcels that lie within BESIDE metres of each other knock together when they come KNOCK nearer than at rest.
-const BESIDE = 0.10, KNOCK = 0.0015, KNOCK_HZ = 9;
 // What swings from a joint is thought of as a weight at its tip, metres from the joint. far: how far that goes before it
 // stiffens; feel: how much of a push it feels; slide: the share of the tip's way that the whole thing slides.
 const SWINGERS = {
   head: { tip: [0, 0.150, 0.030], hz: 2.5, loss: 0.26, far: 0.045, feel: 0.40, slide: 0.12, most: 0.40, gain: 2.0 },
-  chin: { tip: [0, -0.150, 0.045], hz: 1.75, loss: 0.17, far: 0.060, feel: 0.85, slide: 0.08, most: 0.55, gain: 5.0 },
+  chin: { tip: [0, -0.150, 0.045], hz: 1.75, loss: 0.15, far: 0.060, feel: 0.85, slide: 0.14, most: 0.55, gain: 5.0 },
   bobble: { tip: [0.108, -0.132, 0.016], hz: 1.35, loss: 0.09, far: 0.110, feel: 1.0, slide: 0.04, most: 0.95, gain: 6.0 },
 };
-// The eclairs in the brim of his hat wobble about their feet, each at a pace of its own, faster or slower by up to MIXED.
-const PLUME = { hz: 3.0, loss: 0.050, far: 0.045, feel: 0.9, slide: 0, most: 0.42, gain: 5.0 };
+// The bobble that is tapped goes against his head at BAT metres per second.
+const BAT = 1.1;
 // The beard lies on the chest, which carries its end this far along and keeps it from going in.
 const LIES = 0.40, LIES_ON = ["top", "inner"], LIES_DEEP = 0.004;
 // The bobble hangs right beside his head and bounces off it once it has come this far in, metres.
@@ -41,12 +35,11 @@ const LOOK = 2.2, NOD = 3.0;
 const BOINK_PRESS = 0.003, BOINK_HARD = 0.7;
 // A slap is the belly coming down on belt and thighs, at least this fast, and not twice within SLAP_GAP seconds.
 const SLAP_SPEED = 0.20, SLAP_GAP = 0.22;
-// A jiggle is one bounce that the user caused: a mass moving faster than JIGGLE_SPEED has turned, so that it now goes
-// against the way it went at its last turn. A mass that stays under JIGGLE_REST for JIGGLE_STILL seconds has come to
-// rest and starts afresh. For JIGGLE_GAP seconds after a jiggle nothing counts, so the other masses belong to the same
-// one. The next also needs a new push, a drag or the phone's pull changing by more than JIGGLE_PUSH, so the bounces
+// A jiggle is one bounce that the user caused: a mass that went faster than JIGGLE_FAST comes back at JIGGLE_BACK or more,
+// JIGGLE_SOON seconds later at the most. For JIGGLE_GAP seconds after a jiggle nothing counts, so the other masses belong to
+// the same one. The next also needs a new push, a drag or the phone's pull changing by more than JIGGLE_PUSH, so the bounces
 // that die out on their own count nothing.
-const JIGGLE_SPEED = 0.2, JIGGLE_REST = 0.06, JIGGLE_STILL = 0.2, JIGGLE_GAP = 0.3, JIGGLE_PUSH = 2.5;
+const JIGGLE_FAST = 0.32, JIGGLE_BACK = 0.14, JIGGLE_SOON = 0.5, JIGGLE_GAP = 0.3, JIGGLE_PUSH = 2.5;
 const GROUPS = { pec_L: ["pec", "tip", "outer", "inner"], pec_R: ["pec", "tip", "outer", "inner"], belly: ["belly", "navel", "under"] };
 
 // Ho, ho, ho: when each one starts, in seconds, and how hard. Every one throws the belly up and shakes the rest: where,
@@ -58,9 +51,7 @@ const HEAVES = [
   { at: [0.11, 0, 0.20], over: 0.075, go: [0.04, 0.38, 0.10] }, { at: [-0.11, 0, 0.20], over: 0.075, go: [-0.04, 0.38, 0.10] },
 ];
 const LAUGH_SECONDS = 1.9, HEAVE_SECONDS = 0.09, DRAWN = 0.15, DRAWN_IN = 0.8, HEAD_BACK = 0.022;
-const NODS = { head: [0, -0.10, 0.34], chin: [0, 0.05, 0.40], bobble: [0.20, 0.30, 0.05], cheek: [0, 0.10, 0], eclair: [-0.16, 0.24, 0.12], parcel: [0, 0.22, 0.05], tuck: [0, 0.16, 0], pocket: [0, 0.12, 0] };
-// And when the belly slaps down, the parcels are knocked about by it: this much of its speed down, out and to either side.
-const RATTLE = [0.20, 0.10, 0.18];
+const NODS = { head: [0, -0.10, 0.34], chin: [0, 0.40, 0.45], bobble: [0.20, 0.30, 0.05], cheek: [0, 0.10, 0], hem: [0, 0.10, 0] };
 // A pec that is tapped twitches, as a proud man's does.
 const TWITCH = { over: 0.060, go: [-0.35, 0.95, 0.10], seconds: 0.09 };
 // He breathes.
@@ -74,10 +65,10 @@ export const springs = [];
 export const mass = {};
 
 const vector = (from = [0, 0, 0]) => new THREE.Vector3().fromArray(from);
-const riders = [], plumes = [], knocks = [], pushed = vector(), driveAtJiggle = vector(), goal = vector(), going = vector(), way = vector(), turn = vector();
+const riders = [], swingers = [], pushed = vector(), driveAtJiggle = vector(), goal = vector(), going = vector(), way = vector(), turn = vector();
 const spin = new THREE.Quaternion(), back = new THREE.Quaternion();
 export let flesh = null;
-let picker = null, kicks = [], chest = null, clock = 0, breath = 0, laughing = Infinity;
+let picker = null, shorts = null, kicks = [], chest = null, heading = null, sinceFast = null, clock = 0, breath = 0, laughing = Infinity;
 let parted = true, sinceJiggle = JIGGLE_GAP, sinceSlap = SLAP_GAP, caused = false;
 let heard = () => {}, felt = () => {}, amused = () => {}, slapped = () => {};
 
@@ -103,47 +94,46 @@ export function onSlap(fn) {
 
 export function attach(model, { parts }) {
   flesh = new Flesh(parts.body, parts.belt);
+  ({ shorts } = parts);
+  heading = new Float64Array(3 * flesh.n);
+  sinceFast = new Float64Array(flesh.n).fill(Infinity);
   picker = new Picker(Object.values(parts).filter((mesh) => mesh.isSkinnedMesh));
   const { bones } = parts.body.skeleton, named = (name) => bones.find((bone) => bone.name === name);
   for (const [name, regions] of Object.entries(GROUPS)) {
     const group = flesh.group(regions, side(name));
-    mass[name] = { name, group, centre: flesh.mean(group, flesh.place, vector()), x: vector(), v: vector(), heading: vector(), slow: 0 };
+    mass[name] = { name, group, centre: flesh.mean(group, flesh.place, vector()), x: vector(), v: vector() };
   }
   for (const bone of bones) {
     const type = RIDERS[region(bone.name)];
-    if (type) riders.push(rider(bone, type));
+    if (type) riders.push(rider(bone, type, parts.body));
   }
-  const parcels = riders.filter((r) => region(r.bone.name) === "parcel");
-  parcels.forEach((a, i) => {
-    a.w *= 1 + MIXED * Math.sin(2.4 * i);
-    a.aside = Math.sin(1.7 + 2.4 * i);
-    for (const b of parcels.slice(i + 1)) {
-      const to = b.at.clone().sub(a.at);
-      if (to.length() < BESIDE) knocks.push({ a, b, to: to.normalize() });
-    }
-  });
-  const swingers = Object.entries(SWINGERS);
-  bones.filter((bone) => region(bone.name) === "eclair").forEach((bone, k) => {
-    const tip = vector(parts.eclair.userData.pivots[k]).sub(bone.getWorldPosition(vector()));
-    swingers.push([bone.name, { ...PLUME, hz: PLUME.hz * (1 + MIXED * Math.sin(2.4 * k + 0.7)), tip: tip.toArray() }]);
-    plumes.push(bone.name);
-  });
-  for (const [name, type] of swingers) {
-    const bone = named(name), joint = bone.getWorldPosition(vector()), tip = vector(type.tip);
-    mass[name] = { name, type, bone, joint, tip, rest: bone.position.clone(), centre: joint.clone().add(tip), x: vector(), v: vector(),
-                   was: vector(), shown: vector(), carried: vector(), goal: null, w: 2 * Math.PI * type.hz };
+  for (const bone of bones) {
+    const type = SWINGERS[region(bone.name)];
+    if (type) swingers.push(mass[bone.name] = swinger(bone, type));
   }
   springs.push(...["pec_L", "pec_R", "belly", "head", "chin", "bobble"].map((name) => mass[name]));
   chest = flesh.group(LIES_ON);
 }
 
-function rider(bone, type) {
-  const at = bone.getWorldPosition(vector()), near = flesh.around(at, type.reach);
-  const some = flesh.names.flatMap((name, i) => (type.on.includes(region(name)) && near[i] > 0.02 ? [i] : []));
+function swinger(bone, type) {
+  const joint = bone.getWorldPosition(vector()), tip = vector(type.tip);
+  return { name: bone.name, type, bone, joint, tip, rest: bone.position.clone(), centre: joint.clone().add(tip), x: vector(), v: vector(),
+           was: vector(), shown: vector(), carried: vector(), goal: null, w: 2 * Math.PI * type.hz };
+}
+
+function rider(bone, type, body) {
+  const at = bone.getWorldPosition(vector()), rides = { bone, type, w: 2 * Math.PI * type.hz, rest: bone.position.clone(), x: vector(), v: vector(), was: vector() };
+  if (type.hugs) return Object.assign(rides, { group: skinAt(at, body) });
+  const near = flesh.around(at, type.reach), some = flesh.names.flatMap((name, i) => (type.on.includes(region(name)) && near[i] > 0.02 ? [i] : []));
   const all = some.reduce((sum, i) => sum + near[i], type.still);
-  return { bone, type, at, out: vector([at.x, 0, at.z - HIPS_MIDDLE]).normalize(), w: 2 * Math.PI * type.hz, rest: bone.position.clone(),
-           x: vector(), v: vector(), was: vector(),
-           group: { some: Int32Array.from(some, (i) => 3 * i), share: Float64Array.from(some, (i) => near[i] / all) } };
+  return Object.assign(rides, { group: { some: Int32Array.from(some, (i) => 3 * i), share: Float64Array.from(some, (i) => near[i] / all) } });
+}
+
+// The masses that carry the skin nearest to a place.
+function skinAt(at, body) {
+  const { skinIndex, skinWeight } = body.geometry.attributes, v = picker.nearest(body, at);
+  const parts = [0, 1, 2, 3].map((k) => [3 * flesh.joints.indexOf(skinIndex.getComponent(v, k)), skinWeight.getComponent(v, k)]).filter(([i]) => i >= 0);
+  return { some: Int32Array.from(parts, ([i]) => i), share: Float64Array.from(parts, ([, share]) => share) };
 }
 
 // ---- what sets him going
@@ -160,7 +150,7 @@ export function nudge(spring, vx, vy, vz = 0) {
       flesh.speed[j + 1] += vy * 5.5;
       flesh.speed[j + 2] += vz * 5.5;
     }
-    if (!spring) ["head", "chin", "bobble", ...plumes].forEach((name) => push(mass[name]));
+    if (!spring) swingers.forEach(push);
     if (!spring) for (const r of riders) r.v.add(way.set(vx, vy, vz).multiplyScalar(5.5 * r.type.feel));
   }
   caused = true;
@@ -187,17 +177,24 @@ export function twitch(s) {
   caused = true;
 }
 
+// Bats the bobble of his hat against his head.
+export function bat() {
+  mass.bobble.v.x -= BAT;
+  caused = true;
+}
+
 // ---- hands on him
 
 // A finger that presses pokes in this far; one that pulls lifts the flesh a little, too. How fast flesh follows it.
 const POKE = 0.013, LIFTS = 0.22, GRIP_HZ = 6.5;
+// The front of the shorts, this far to either side, is not for grabbing, metres.
+const FRONT = 0.085;
 // The beard and the bobble are hair, not mesh: how big round their middles, metres.
 const TUFTS = { chin: 0.075, bobble: 0.050 };
 const spot = vector(), normal = vector();
 
 // Finds what a ray from the eye meets and takes hold of it. Returns { name, place, pull(x, y), let() }: name is the mass
-// under it, such as navel_2 or pec_L_4, or head, chin or bobble; pull says how far the hand has moved since, in metres,
-// and let lets go. Returns null beside him, and for what does not give, such as his hands.
+// under it, such as navel_2 or pec_L_4, or head, chin or bobble; pull says how far the hand has moved since, in metres, and let lets go. Returns null beside him, for the front of his shorts, and for what does not give, such as his hands.
 export function touch(ray) {
   if (!flesh) return null;
   const skin = picker.under(ray);
@@ -212,14 +209,12 @@ export function touch(ray) {
 const saturate = (far, reach) => (far > 0 ? reach * Math.tanh(far / reach) / far : 1);
 
 function hold({ mesh, v }) {
+  if (mesh === shorts && Math.abs(mesh.geometry.attributes.position.getX(v)) < FRONT) return null;
   const { position, normal: faces, skinIndex, skinWeight } = mesh.geometry.attributes, { bones } = mesh.skeleton;
   const joints = [0, 1, 2, 3].map((k) => skinIndex.getComponent(v, k)), shares = joints.map((_, k) => skinWeight.getComponent(v, k));
   const names = joints.map((joint) => bones[joint].name), place = vector().fromBufferAttribute(position, v);
   const most = names[shares.indexOf(Math.max(...shares))];
-  if (region(most) === "eclair") return holdSwinger(mass[most]);
-  if (most === "head" || most === "bobble" || region(most) === "cheek") return holdSwinger(mass[most === "bobble" ? most : "head"]);
-  // the parcels are not for grabbing: a pull there shakes all of him, and they jostle
-  if (region(most) === "parcel") return null;
+  if (region(most) === "cheek" || swingers.some((s) => s.name === most)) return holdSwinger(mass[most] ?? mass.head);
   normal.fromBufferAttribute(faces, v);
   // what rides on the flesh is held by the flesh under it
   const near = flesh.around(place, 0.05, normal), under = near.indexOf(Math.max(...near));
@@ -273,8 +268,8 @@ function step(t) {
         kick(place, over, go, HEAVE_SECONDS, hard);
         if (at < LAUGH.at(-1)[0]) kick(place, over, go, HEAVE_SECONDS, -hard * DRAWN_IN, DRAWN);
       }
-      for (const s of [...springs, ...riders, ...plumes.map((name) => mass[name])]) {
-        const nod = NODS[s.bone && region(s.bone.name)];
+      for (const s of [...swingers, ...riders]) {
+        const nod = NODS[region(s.bone.name)];
         if (nod) s.v.addScaledVector(way.fromArray(nod), hard);
       }
     }
@@ -308,25 +303,16 @@ function step(t) {
 const stiffer = (stiff, by, far) => stiff * (1 + Math.min(9, by.lengthSq() / far ** 2));
 
 function ride(t) {
-  for (const r of riders) {
-    const { type: { loss, far, feel, lies }, w, x, v } = r;
-    r.was.copy(x);
-    flesh.mean(r.group, flesh.moved, goal);
-    flesh.mean(r.group, flesh.speed, going);
+  for (const { type: { hugs, loss, far, feel }, group, w, x, v, was } of riders) {
+    was.copy(x);
+    flesh.mean(group, flesh.moved, goal);
+    flesh.mean(group, flesh.speed, going);
     way.copy(goal).sub(x);
     way.multiplyScalar(stiffer(w * w, way, far)).addScaledVector(spot.subVectors(going, v), 2 * loss * w).addScaledVector(pushed, feel);
     x.addScaledVector(v.addScaledVector(way, t), t);
-    if (!lies) continue;
-    const sunk = way.copy(goal).sub(x).dot(r.out) - SINKS, inward = spot.subVectors(going, v).dot(r.out);
-    if (sunk > 0) x.addScaledVector(r.out, sunk);
-    if (sunk > 0 && inward > 0) v.addScaledVector(r.out, inward);
-  }
-  for (const { a, b, to } of knocks) {
-    const closed = way.subVectors(a.x, b.x).dot(to) - KNOCK;
-    if (closed <= 0) continue;
-    const apart = t * (2 * Math.PI * KNOCK_HZ) ** 2 * closed;
-    a.v.addScaledVector(to, -apart);
-    b.v.addScaledVector(to, apart);
+    if (!hugs) continue;
+    x.set(goal.x, x.y, goal.z);
+    v.set(going.x, v.y, going.z);
   }
 }
 
@@ -339,7 +325,7 @@ function carry(head, x, place, target) {
 
 function sway(t) {
   const { head, chin, bobble } = mass, laughs = laughing < LAUGH_SECONDS ? Math.sin(Math.PI * laughing / LAUGH_SECONDS) ** 0.5 : 0;
-  for (const s of [head, chin, bobble, ...plumes.map((name) => mass[name])]) {
+  for (const s of swingers) {
     const { type: { loss, far, feel }, w, x, v } = s;
     s.was.copy(x);
     if (s === head) {
@@ -365,27 +351,37 @@ function sway(t) {
   }
 }
 
+// Whether any mass that went fast is now on its way back.
+function bounced(dt) {
+  const { n, speed } = flesh;
+  let some = false;
+  for (let i = 0, j = 0; i < n; i++, j += 3) {
+    const x = speed[j], y = speed[j + 1], z = speed[j + 2], fast = Math.sqrt(x * x + y * y + z * z);
+    sinceFast[i] += dt;
+    if (sinceFast[i] < JIGGLE_SOON && x * heading[j] + y * heading[j + 1] + z * heading[j + 2] < -JIGGLE_BACK) {
+      some = true;
+      sinceFast[i] = Infinity;
+    }
+    if (fast < JIGGLE_FAST) continue;
+    sinceFast[i] = 0;
+    heading[j] = x / fast;
+    heading[j + 1] = y / fast;
+    heading[j + 2] = z / fast;
+  }
+  return some;
+}
+
 function count(dt) {
-  let turned = false;
+  const turned = bounced(dt);
   for (const name of Object.keys(GROUPS)) {
     const s = mass[name];
     flesh.mean(s.group, flesh.moved, s.x);
-    const speed = flesh.mean(s.group, flesh.speed, s.v).length();
-    s.slow = speed < JIGGLE_REST ? s.slow + dt : 0;
-    if (s.slow > JIGGLE_STILL) s.heading.set(0, 0, 0);
-    else if (speed > JIGGLE_SPEED) {
-      if (s.heading.lengthSq() === 0) s.heading.copy(s.v);
-      else if (s.heading.dot(s.v) < 0) {
-        s.heading.copy(s.v);
-        turned = true;
-      }
-    }
+    flesh.mean(s.group, flesh.speed, s.v);
   }
   sinceSlap += dt;
   if (flesh.slap > SLAP_SPEED && sinceSlap > SLAP_GAP) {
     sinceSlap = 0;
     slapped(flesh.slap);
-    for (const r of riders) if (r.aside) r.v.add(way.set(r.aside * RATTLE[2], -RATTLE[0], RATTLE[1]).multiplyScalar(flesh.slap));
   }
   flesh.slap = 0;
   sinceJiggle += dt;
@@ -419,8 +415,8 @@ function pose(part) {
     position.sub(bones[i].parent.position);
   }
   for (const r of riders) r.bone.position.copy(r.rest).add(goal.lerpVectors(r.was, r.x, part));
-  const { head, chin, bobble } = mass;
-  for (const s of [head, chin, bobble, ...plumes.map((name) => mass[name])]) {
+  const { head } = mass;
+  for (const s of swingers) {
     goal.copy(s.shown.lerpVectors(s.was, s.x, part));
     if (s !== head) goal.sub(carry(head, head.shown, s.centre, going)).applyQuaternion(back.copy(head.bone.quaternion).invert());
     s.bone.position.copy(s.rest).addScaledVector(goal, s.type.slide);

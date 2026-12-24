@@ -4,18 +4,20 @@
 // pictures of him without his metal as the key light sees him, one as he is now and one at rest, and the baked light is
 // corrected by how much of the key gets to a place now over how much got there then. While he stands still the two are the
 // same, so nothing is darkened twice. The rings and bells are worked out as what they are, two hoops and two balls: how much
-// of the lamp each hides from a place. So close to the skin a shadow is dark and sharp, and farther off it melts away.
+// of the lamp each hides from a place. So close to the skin a shadow is dark and sharp, and farther off it melts away, for
+// the lamp is as large as a door.
 import * as THREE from "../vendor/three/build/three.module.js";
+import { LAMP_CODE, lamps } from "./lamps.js";
 
 // What the pictures have to hold, page coordinates, and the layer of the scene that is in them.
 const LOW = [-0.52, -0.95, -0.12], HIGH = [0.52, 0.66, 0.38], LAYER = 1;
-// How far around a place its shade is softened, and from how far off the surface it is taken, metres.
-const SOFT = 0.006, OFF_SURFACE = 0.010;
+// From how far off the surface its shade is taken, metres: a surface throws none on itself where it is nearly flat.
+const OFF_SURFACE = 0.010;
 // How thick the bells and the wire of the rings are, as in model/mooboink/metal.py: half of it, metres.
 const BELL = 0.0086, WIRE = 0.0010;
 
-// The pictures, what takes a place to its spot in them, and how wide the softening is there; the middles of bells and
-// rings with their radius, and the way through each ring.
+// The pictures, what takes a place to its spot in them, and how wide the lamp's edges blur there for each metre between a
+// place and what shades it; the middles of bells and rings with their radius, and the way through each ring.
 export const shade = {
   uShade: { value: null }, uShadeRest: { value: null }, uShadeFrom: { value: new THREE.Matrix4() }, uShadeWide: { value: new THREE.Vector2() },
   uBells: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uRings: { value: [new THREE.Vector4(), new THREE.Vector4()] },
@@ -23,6 +25,10 @@ export const shade = {
 };
 const eye = new THREE.PerspectiveCamera(), hung = [];
 let now = null, rest = null, size = 0, restDrawn = false, busy = false;
+
+// How much of the key gets to each point of a mesh at rest is worked out once and kept as a picture, a pixel to a point,
+// ACROSS of them in a row.
+const ACROSS = 512, kept = [];
 
 const outline = new THREE.ShaderMaterial({
   uniforms: { uStill: { value: false } },
@@ -41,8 +47,79 @@ void main() {
   side: THREE.DoubleSide,
 });
 
+// For vertex shaders, after LAMP_CODE. keyShare says how much of the key gets to a place on a surface facing n. What is in
+// the way is sorted by how far off it is, and each sort is looked for in a disc as wide as the lamp is from there, on points
+// of a sunflower's spiral. Where the key only grazes the surface it says all: there the lamp goes down behind the surface
+// itself, and lampFlow knows that already. keyedThen gives what it said at rest.
+export const SHADE_CODE = `
+uniform highp sampler2DShadow uShade, uShadeRest;
+uniform mat4 uShadeFrom;
+uniform vec2 uShadeWide;
+uniform sampler2D uKeyedThen;
+float keyedThen() { return texelFetch(uKeyedThen, ivec2(gl_VertexID % ${ACROSS}, gl_VertexID / ${ACROSS}), 0).r; }
+
+// The share of the lamp that is hidden by what stands from low to high metres off, taken together as if it were at far.
+// Without an upper end when high is 0.
+float hidden(highp sampler2DShadow picture, vec3 place, vec3 way, float low, float high, float far, int points) {
+  vec4 near = uShadeFrom * vec4(place + way * low, 1.0), end = uShadeFrom * vec4(place + way * high, 1.0);
+  near /= near.w;
+  float sum = 0.0;
+  for (int i = 0; i < points; i++) {
+    float turn = 2.39996 * float(i), reach = sqrt((float(i) + 0.5) / float(points));
+    vec2 at = near.xy + vec2(cos(turn), sin(turn)) * (reach * far) * uShadeWide;
+    sum += (high > 0.0 ? texture(picture, vec3(at, end.z / end.w)) : 1.0) - texture(picture, vec3(at, near.z));
+  }
+  return sum / float(points);
+}
+float keyShare(highp sampler2DShadow picture, vec3 place, vec3 n) {
+  vec3 way = normalize(uLampAt[0] - place);
+  float up = dot(n, way);
+  if (up < 0.02) return 1.0;
+  place += n * ${OFF_SURFACE.toFixed(4)};
+  #if LEVEL == 0
+  ivec3 points = ivec3(5, 7, 12);
+  #else
+  ivec3 points = ivec3(3, 4, 7);
+  #endif
+  float left = 1.0 - hidden(picture, place, way, 0.0, 0.04, 0.03, points.x);
+  left *= 1.0 - hidden(picture, place, way, 0.04, 0.13, 0.09, points.y);
+  left *= 1.0 - hidden(picture, place, way, 0.13, 0.0, 0.25, points.z);
+  return mix(1.0, left, smoothstep(0.02, 0.35, up));
+}
+`;
+
+const dots = new THREE.ShaderMaterial({
+  uniforms: { ...lamps, ...shade, uRows: { value: 1 } },
+  vertexShader: `
+${LAMP_CODE}
+${SHADE_CODE}
+uniform float uRows;
+varying float vShare;
+void main() {
+  vShare = keyShare(uShadeRest, position, normal);
+  vec2 spot = vec2(gl_VertexID % ${ACROSS}, gl_VertexID / ${ACROSS}) + 0.5;
+  gl_Position = vec4(spot / vec2(${ACROSS}.0, uRows) * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+}`,
+  fragmentShader: "varying float vShare; void main() { gl_FragColor = vec4(vShare); }",
+  depthTest: false, depthWrite: false, defines: { LEVEL: 0 },
+});
+
+// Gives a mesh its picture of what gets to it at rest, as a uniform for its material.
+export function keepShare(mesh) {
+  const { position, normal } = mesh.geometry.attributes, rows = Math.ceil(position.count / ACROSS);
+  const points = new THREE.Points(new THREE.BufferGeometry(), dots);
+  points.geometry.setAttribute("position", position).setAttribute("normal", normal);
+  points.frustumCulled = false;
+  points.layers.set(LAYER);
+  const target = new THREE.WebGLRenderTarget(ACROSS, rows, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+  kept.push({ points, target, rows });
+  restDrawn = false;
+  return { value: target.texture };
+}
+
 // Stands the eye where the key light is and fits its view to the box.
-export function aimShade({ at }) {
+export function aimShade({ at, size: [width, height] }) {
   const box = new THREE.Box3(), corner = new THREE.Vector3(), middle = LOW.map((v, k) => (v + HIGH[k]) / 2);
   eye.layers.set(LAYER);
   eye.position.fromArray(at);
@@ -56,7 +133,9 @@ export function aimShade({ at }) {
   eye.projectionMatrix.makePerspective(min.x * min.z, max.x * min.z, max.y * min.z, min.y * min.z, min.z, max.z);
   eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
   shade.uShadeFrom.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(eye.projectionMatrix).multiply(eye.matrixWorldInverse);
-  shade.uShadeWide.value.set(SOFT / far / (max.x - min.x), SOFT / far / (max.y - min.y));
+  // a round lamp of the same area as the oblong one
+  const round = 1 / Math.sqrt(Math.PI) / far / far;
+  shade.uShadeWide.value.set(round * width / (max.x - min.x), round * height / (max.y - min.y));
   restDrawn = false;
 }
 
@@ -108,8 +187,13 @@ function picture() {
   return made;
 }
 
-// Gives the pictures a size. At 0 there is no moving shade.
-export function sizeShade(pixels) {
+// Gives the pictures a size, and the search in them its level. At 0 there is no moving shade.
+export function sizeShade(pixels, level) {
+  if (dots.defines.LEVEL !== level) {
+    dots.defines.LEVEL = level;
+    dots.needsUpdate = true;
+    restDrawn = false;
+  }
   if (pixels === size) return;
   now?.dispose();
   rest?.dispose();
@@ -133,7 +217,15 @@ export function castShade(renderer, scene) {
     renderer.render(scene, eye);
   };
   scene.overrideMaterial = outline;
-  if (!restDrawn) shoot(rest, true);
+  if (!restDrawn) {
+    shoot(rest, true);
+    for (const { points, target, rows } of kept) {
+      dots.uniforms.uRows.value = rows;
+      dots.uniformsNeedUpdate = true;
+      renderer.setRenderTarget(target);
+      renderer.render(points, eye);
+    }
+  }
   restDrawn = true;
   shoot(now, false);
   scene.overrideMaterial = overrideMaterial;
@@ -141,27 +233,10 @@ export function castShade(renderer, scene) {
   busy = false;
 }
 
-// For fragment shaders, after LAMP_CODE. keyShare says how much of the key gets to a place on a surface facing n, softened
-// over a disc of TAPS points on a sunflower's spiral. Where the key only grazes the surface it says all: there the lamp
-// goes down behind the surface itself, and lampFlow knows that already.
-export const SHADE_CODE = `
-uniform highp sampler2DShadow uShade, uShadeRest;
-uniform mat4 uShadeFrom;
-uniform vec2 uShadeWide;
+// For fragment shaders, after LAMP_CODE.
+export const METAL_SHADE_CODE = `
 uniform vec4 uBells[2], uRings[2];
 uniform vec3 uThrough[2];
-#define TAPS (LEVEL == 0 ? 9 : 5)
-float keyShare(highp sampler2DShadow picture, vec3 place, vec3 n) {
-  vec4 spot = uShadeFrom * vec4(place + n * ${OFF_SURFACE.toFixed(4)}, 1.0);
-  vec3 at = spot.xyz / spot.w;
-  if (any(greaterThan(abs(at.xy - 0.5), vec2(0.5)))) return 1.0;
-  float sum = 0.0;
-  for (int i = 0; i < TAPS; i++) {
-    float turn = 2.39996 * float(i), far = sqrt((float(i) + 0.5) / float(TAPS));
-    sum += texture(picture, vec3(at.xy + vec2(cos(turn), sin(turn)) * far * uShadeWide, at.z));
-  }
-  return mix(1.0, sum / float(TAPS), smoothstep(0.02, 0.35, dot(n, normalize(uLampAt[0] - place))));
-}
 
 // How much of the key the rings and bells leave a place, and how much of the light from all around. Seen from there the
 // lamp is a disc; a ball in front of it covers a disc of it, and a wire a strip.

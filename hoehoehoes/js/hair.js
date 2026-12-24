@@ -24,11 +24,12 @@ import { OFF, pixel, strands } from "./stage.js";
 // How each part behaves. lift is how much nearer in depth it is drawn, in metres, so that skin which bulges up under it
 // does not come through. hz and damping are the spring that its ends hang on; ends is the length in metres that lags by
 // as much as the spring does. gloss is how wide the highlight is along the hair, clear how much of the light from
-// straight behind it goes on straight, dense whether other hairs lie behind a hair or the skin.
+// straight behind it goes on straight, dense whether other hairs lie behind a hair or the skin, white how much more light
+// goes round from hair to hair than the bake holds: measured against the path-traced photographs.
 const KINDS = {
-  fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0 },
-  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1 },
-  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.5, dense: 1 },
+  fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0, white: 1 },
+  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 1.9 },
+  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.5, dense: 1, white: 1.35 },
 };
 // Strands to an instance: a graphics card is slow with thousands of tiny ones. Under FINE metres a pixel the curves are
 // drawn with twice as many pieces.
@@ -230,7 +231,7 @@ precision highp int;
 uniform highp usampler2D uStops, uHairs;
 uniform highp sampler2D uPatches;
 uniform int uCount, uAcross, uStations, uPatchCount;
-uniform float uSpans, uReach, uStep, uRoot, uRadius, uWiden, uPixel, uLift, uEnds, uGloss, uClear, uDense, uRoom, uFloor;
+uniform float uSpans, uReach, uStep, uRoot, uRadius, uWiden, uPixel, uLift, uEnds, uGloss, uClear, uDense, uWhite, uRoom, uFloor;
 uniform vec3 uLampAt[LAMPS], uLampAim[LAMPS], uLampRight[LAMPS], uLampUp[LAMPS], uLampColor[LAMPS];
 uniform float uLight;
 varying vec4 vColor;
@@ -332,7 +333,7 @@ void main() {
   // what goes straight through is left to what is there already; the rest of the light from all round is sent on
   vec3 clear = 0.86 * uClear * once;
   float hides = 1.0 - dot(clear, LUMA);
-  vec3 sent = front + light * open * lag.w * (0.073 + 0.06 * twice + 0.86 * (1.0 - uClear) * once);
+  vec3 sent = front + light * uWhite * open * lag.w * (0.073 + 0.06 * twice + 0.86 * (1.0 - uClear) * once);
   vec3 back = mix(mix(SET, under.rgb * lag.w, smoothstep(0.0, 0.4, under.w)), sent / hides, uDense);
   sent += behind + (clear - dot(clear, LUMA)) * back;
 
@@ -546,7 +547,7 @@ function grow(about, part, data, model, lamps) {
     uCount: { value: 0 }, uAcross: { value: 1 }, uStations: { value: part.stations }, uPatchCount: { value: part.patches },
     uSpans: { value: spans }, uReach: { value: 1 }, uStep: { value: part.step * (part.points - 1) }, uRoot: { value: part.root },
     uRadius: { value: part.radius }, uWiden: { value: 1 }, uLift: { value: kind.lift }, uEnds: { value: kind.ends },
-    uGloss: { value: kind.gloss }, uClear: { value: kind.clear }, uDense: { value: kind.dense }, uLight: { value: part.light },
+    uGloss: { value: kind.gloss }, uClear: { value: kind.clear }, uDense: { value: kind.dense }, uWhite: { value: kind.white }, uLight: { value: part.light },
     uRoom: { value: about.room }, uFloor: { value: about.floor }, toneMappingExposure: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({ name: "hair " + part.name, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms,
