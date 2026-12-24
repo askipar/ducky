@@ -74,7 +74,7 @@ export let metresPerPixel = 0.001;
 // the canvas in pixels, metres per canvas pixel, and the height in metres of the middle; x of the middle is in sideways.
 export const fade = { value: new THREE.Vector2() };
 export const view = { value: new THREE.Vector4() }, sideways = { value: 0 };
-let zoom = 1, zoomGoal = 1;
+let zoom = 1, zoomGoal = 1, lift = 0;
 const focus = new THREE.Vector2(), focusGoal = new THREE.Vector2(), aim = new THREE.Vector3();
 
 const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
@@ -84,6 +84,8 @@ const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
 function frame() {
   const w = innerWidth, h = innerHeight, wide = tangent(), [across, tall] = shot.fit, { target } = shot;
   const aspect = w / h, d = Math.max(tall / 2 / wide, across / 2 / (wide * aspect));
+  // a window taller than he needs has its spare room over his hat, so that his legs run on to its lower edge
+  lift = Math.max(0, d * wide - tall / 2) / zoom;
   metresPerPixel = 2 * d * wide / h / zoom;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(wide / zoom));
   camera.aspect = aspect;
@@ -91,9 +93,9 @@ function frame() {
   camera.far = d + DEPTH;
   camera.position.set(target.x, target.y + shot.raise, target.z + d);
   camera.lookAt(target);
-  camera.setViewOffset(w, h, focus.x / metresPerPixel, -focus.y / metresPerPixel, w, h);
+  camera.setViewOffset(w, h, focus.x / metresPerPixel, -(focus.y + lift) / metresPerPixel, w, h);
   const ratio = renderer.getPixelRatio(), step = metresPerPixel / ratio;
-  aim.set(focus.x + target.x, focus.y + target.y, 0);
+  aim.set(focus.x + target.x, focus.y + lift + target.y, 0);
   pixel.value = step;
   view.value.set(w * ratio / 2, h * ratio / 2, step, aim.y);
   sideways.value = aim.x;
@@ -107,7 +109,7 @@ export function zoomBy(factor, x = innerWidth / 2, y = innerHeight / 2) {
   zoomGoal = THREE.MathUtils.clamp(zoomGoal * factor, 1, ZOOM_MAX);
   const step = metresPerPixel * zoom / before, shift = 1 - before / zoomGoal;
   focusGoal.x += (x - innerWidth / 2) * step * shift;
-  focusGoal.y -= (y - innerHeight / 2) * step * shift;
+  focusGoal.y -= (y - innerHeight / 2 - lift / metresPerPixel) * step * shift;
   // zoomed all the way out, the whole figure is back in the middle
   const room = 1 - 1 / zoomGoal;
   focusGoal.x = THREE.MathUtils.clamp(focusGoal.x, -WANDER_X * room, WANDER_X * room);
@@ -241,8 +243,9 @@ void main() {
 varying vec2 vDisc;
 varying float vGain;
 void main() {
-  float inside = 1.0 - smoothstep(0.90, 1.02, length(vDisc));
-  gl_FragColor = vec4(vec3(0.5 + 0.11 * vGain * inside), 1.0);
+  float inside = 1.0 - smoothstep(0.98, 1.04, length(vDisc)), breath = 0.05 * vGain * inside;
+  // a lamp that dims gets warmer
+  gl_FragColor = vec4(0.5 + breath * vec3(0.8, 1.0, 1.5), 1.0);
 }`,
     // twice the product: a half leaves things as they are
     blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor,

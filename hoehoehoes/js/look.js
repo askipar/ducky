@@ -32,6 +32,10 @@ varying vec3 vLight;
 attribute vec3 color;
 varying vec3 vColor;
 #endif
+#ifdef OWN_RIMS
+attribute vec2 _rims;
+varying vec2 vRims;
+#endif
 varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
 varying vec2 vUv;
 
@@ -68,6 +72,9 @@ void main() {
   #ifdef OWN_COLOR
   vColor = color;
   #endif
+  #ifdef OWN_RIMS
+  vRims = _rims;
+  #endif
   gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
 }`;
 
@@ -86,17 +93,29 @@ varying vec3 vLight;
 #ifdef OWN_COLOR
 varying vec3 vColor;
 #endif
+#ifdef OWN_RIMS
+varying vec2 vRims;
+#endif
 varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
 varying vec2 vUv;
 
 float bright(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
 
+// How much of a lamp gets here past the rest of him: known for the two that stand behind him (model/mooboink/rims.py).
+float reaches(int i) {
+  #ifdef OWN_RIMS
+  return i < 2 ? 1.0 : vRims[i - 2];
+  #else
+  return 1.0;
+  #endif
+}
+
 // What a white matt surface facing n has from the key light, and from the room and the other lamps, with nothing in the
-// way. A lamp has a size, so it goes down behind the surface little by little.
+// way of those at the front. A lamp has a size, so it goes down behind the surface little by little.
 vec3 keyOn(vec3 n) { return uLampGlow[0] * gathered(vFlow[0], n); }
 vec3 othersOn(vec3 n) {
   vec3 sum = roomGlow(n);
-  for (int i = 1; i < LAMPS; i++) sum += uLampGlow[i] * gathered(vFlow[i], n);
+  for (int i = 1; i < LAMPS; i++) sum += uLampGlow[i] * (gathered(vFlow[i], n) * reaches(i));
   return sum;
 }
 
@@ -132,7 +151,7 @@ float risen(int i) { return smoothstep(-0.05, 0.20, dot(normalize(vFlow[i]), nor
 vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
   #if LEVEL == 2
   vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
-  others += ballShine(2, vAt, n, v, alpha, f0) + ballShine(3, vAt, n, v, alpha, f0);
+  others += ballShine(2, vAt, n, v, alpha, f0) * reaches(2) + ballShine(3, vAt, n, v, alpha, f0) * reaches(3);
   #else
   #ifdef MATT
   vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
@@ -140,7 +159,7 @@ vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
   vec3 key = lampShine(0, vAt, n, v, alpha, f0), others = lampShine(1, vAt, n, v, alpha, f0);
   #endif
   key *= risen(0);
-  others = others * risen(1) + lampShine(2, vAt, n, v, alpha, f0) * risen(2) + lampShine(3, vAt, n, v, alpha, f0) * risen(3);
+  others = others * risen(1) + lampShine(2, vAt, n, v, alpha, f0) * (risen(2) * reaches(2)) + lampShine(3, vAt, n, v, alpha, f0) * (risen(3) * reaches(3));
   #endif
   return (key * keyed + others) * open;
 }
@@ -156,7 +175,10 @@ mat3 chartFrame(vec3 at, vec3 n) {
   vec3 a = dFdx(at), b = dFdy(at);
   vec2 s = dFdx(vUv), t = dFdy(vUv);
   vec3 along = (a * t.y - b * s.y) * sign(s.x * t.y - t.x * s.y);
-  along = normalize(along - n * dot(along, n));
+  along -= n * dot(along, n);
+  // where the chart stands still there is no such direction, and any will do
+  float far = dot(along, along);
+  along = far > 0.0 ? along * inversesqrt(far) : normalize(a - n * dot(a, n));
   return mat3(along, cross(n, along), n);
 }
 // The way a relief faces, not of length one, from the slopes in the first two numbers of a picture.
@@ -180,7 +202,10 @@ shading.listeners.push(() => {
 
 function material(mesh, main, uniforms = {}, { defines = {}, ...options } = {}) {
   const { attributes } = mesh.geometry;
-  const has = { ...(attributes._light && { OWN_LIGHT: "" }), ...(attributes.color && { OWN_COLOR: "" }), ...(attributes.uv && { CHART: "" }) };
+  const has = {
+    ...(attributes._light && { OWN_LIGHT: "" }), ...(attributes._rims && { OWN_RIMS: "" }),
+    ...(attributes.color && { OWN_COLOR: "" }), ...(attributes.uv && { CHART: "" }),
+  };
   const values = Object.fromEntries(Object.entries(uniforms).map(([name, value]) => [name, { value }]));
   const one = new THREE.ShaderMaterial({
     name: mesh.userData.part, vertexShader: VERTEX, fragmentShader: FRAGMENT + main + FINISH,
@@ -200,13 +225,16 @@ function repeating(texture) {
 
 // Three normals: wide with only the bumps that light.py saw when it baked, which are larger than a BROAD-th of the chart;
 // matt with all that his pictures hold; and n with every pore. Light spreads inside skin before it comes out again, red
-// the farthest, so the light from inside sees small bumps less than what shines; SHARP is how much each colour keeps.
+// the farthest, so the light from inside sees small bumps less than what shines; SHARP is how much each colour keeps, and
+// BLEEDS how much more of each there is than the bake holds, because light also comes out where hairs throw their shade:
+// measured against the path-traced photographs.
 const SKIN = `
 #define BROAD 360.0
 #define SHARP vec3(0.25, 0.55, 0.75)
-#define OIL 0.25
+#define OIL 0.40
 #define OILY 0.35
 #define THROUGH vec3(0.70, 0.12, 0.05)
+#define BLEEDS vec3(1.10, 1.05, 1.06)
 #define DOWN 0.10
 uniform sampler2D uColor, uNormal, uDetail, uLight, uPores;
 uniform float uLightScale;
@@ -259,9 +287,9 @@ void main() {
 
   // what is as thin as an ear glows red when a lamp stands behind it; fine down catches light at every edge
   vec3 behind = vec3(0.0);
-  for (int i = 0; i < LAMPS; i++) behind += uLampGlow[i] * gathered(vFlow[i], -facing);
+  for (int i = 0; i < LAMPS; i++) behind += uLampGlow[i] * (gathered(vFlow[i], -facing) * reaches(i));
   vec3 glow = color * behind * smoothstep(0.45, 0.95, detail.b) * THROUGH, down = (soft + 0.3 * behind * open) * (DOWN * edge * edge * edge);
-  gl_FragColor = vec4(color * soft * ((1.0 - f0 * far.x - far.y) * mix(0.72, 1.0, pits)) + shine * pits + glow + down, 1.0);
+  gl_FragColor = vec4(color * BLEEDS * soft * ((1.0 - f0 * far.x - far.y) * mix(0.72, 1.0, pits)) + shine * pits + glow + down, 1.0);
 `;
 
 const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, skin_light, pores } }) => material(mesh, SKIN, {
@@ -318,21 +346,24 @@ void main() {
   tips = clamp(1.0 + 3.0 * (pile.z - 0.5), 0.3, 1.9);
   color *= mix(1.0, tips, 0.6);
   #endif
-  vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(lightHere(rest), rest, n);
-  float nv = clamp(dot(n, v), 0.02, 0.999);
-  vec3 side = normalize(v - n * nv), other = cross(n, side);
+  vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(max(lightHere(rest), vec3(0.04)), rest, n);
+  // (deep in a fold red cloth still lights itself a little); the haze of the pile stands on the cloth and hardly follows
+  // its small folds
+  vec3 pileUp = normalize(mix(facing, n, 0.4));
+  float nv = clamp(dot(pileUp, v), 0.02, 0.999);
+  vec3 side = normalize(v - pileUp * nv), other = cross(pileUp, side);
   float a = (2.58126 * nv + 0.813703 * uFuzz) * uFuzz / (1.0 + 0.310327 * nv * nv + 2.60994 * nv * uFuzz);
   float b = sqrt(1.0 - nv) * (uFuzz - 1.0) * uFuzz * uFuzz * uFuzz / (0.0000254053 + 1.71228 * nv - 1.71506 * nv * uFuzz + 1.34174 * uFuzz * uFuzz);
   vec3 haze = roomGlow(n);
   for (int i = 0; i < LAMPS; i++) {
     float wide = length(vFlow[i]);
-    vec3 l = vFlow[i] / max(wide, 1e-6), w = vec3(dot(l, side), dot(l, other), dot(l, n));
+    vec3 l = vFlow[i] / max(wide, 1e-6), w = vec3(dot(l, side), dot(l, other), dot(l, pileUp));
     w = vec3(a * w.x + b * w.z, a * w.y, w.z);
     float d = a / dot(w, w);
-    haze += uLampGlow[i] * (wide * max(w.z, 0.0) * d * d * (i == 0 ? keyed : 1.0));
+    haze += uLampGlow[i] * (wide * max(w.z, 0.0) * d * d * risen(i) * (i == 0 ? keyed : reaches(i)));
   }
   float share = sheenShare(nv, uFuzz);
-  gl_FragColor = vec4(color * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * tips) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
+  gl_FragColor = vec4(color * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * mix(1.0, tips, 0.35)) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
 `;
 
 // Leather, plastic, glass eyes: a colour under a gloss. With a piece of leather, that gives relief and gloss.
@@ -385,8 +416,9 @@ void main() {
   vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal);
   if (dot(n, v) < 0.0) n = -n;
   float back = fresnel(0.0744, clamp(dot(n, v), 0.0, 1.0));
-  vec3 shine = shineOf(n, v, eased(0.012, n), vec3(0.0744)) + roomSeen(reflect(-v, n), 0.05) * back;
-  gl_FragColor = vec4(shine, (1.0 - back) * 0.045);
+  // the coat under the glass sends a little brown back, so that a lens is never a hole
+  vec3 shine = shineOf(n, v, eased(0.0015, n), vec3(0.0744)) + roomSeen(reflect(-v, n), 0.05) * back + vec3(0.022, 0.013, 0.008) * (1.0 - back);
+  gl_FragColor = vec4(shine, (1.0 - back) * 0.10);
 `;
 
 // Lumps in space, 0 to 1, about one to each unit.
@@ -422,7 +454,7 @@ const solid = (code, settings) => (mesh, { pictures }) => {
   return material(mesh, code, { uTint: new THREE.Color(...tint), uPiece: repeating(pictures[piece]), uAcross: new THREE.Vector2(...across), ...rest });
 };
 // uDeep is how strong the photographs have the relief, over how much steeper model/mooboink/look.py stores it.
-const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.2, 0.17), uFuzz: 0.34, uDeep: 1.6 / 4 });
+const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.42, 0.38), uFuzz: 0.34, uDeep: 1.6 / 4 });
 // Two roughnesses, at the dark and the light end of the leather's own picture of it.
 const glossy = (rough = [0.5, 0.5], uDeep = 0, across) => solid(GLOSSY, { across, uDeep, uRough: new THREE.Vector2(...rough) });
 // The roughness of the dullest and the brightest metal, how uneven wear makes it, and how the marks of wear run.
@@ -437,7 +469,7 @@ const lens = (mesh) => {
 const LOOKS = {
   body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10]),
   belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.13, 1 / 0.13]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
-  glasses: metal(0.13, 0.13, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
+  glasses: metal(0.28, 0.28, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
 };
 // These throw no shade in the pictures: see shade.js.
 const LEFT_OUT = new Set(["rings", "bells", "lenses", "eyes"]);

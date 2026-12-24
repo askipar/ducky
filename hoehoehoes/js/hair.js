@@ -28,8 +28,8 @@ import { OFF, pixel, strands } from "./stage.js";
 // goes round from hair to hair than the bake holds: measured against the path-traced photographs.
 const KINDS = {
   fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0, white: 1 },
-  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 1.9 },
-  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.5, dense: 1, white: 1.35 },
+  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 2.05 },
+  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.3, dense: 1, white: 1.5 },
 };
 // Strands to an instance: a graphics card is slow with thousands of tiny ones. Under FINE metres a pixel the curves are
 // drawn with twice as many pieces.
@@ -224,6 +224,8 @@ function comb(about, part, middle, data, count) {
 
 // ---- drawing
 
+// The share of the light from behind that is left where a pile on the canvas is as dark as one in the light.
+const LEFT = "0.4";
 const VERTEX = `
 #include <tonemapping_pars_fragment>
 precision highp int;
@@ -308,8 +310,8 @@ void main() {
   // how much a hair of this colour takes from light that crosses it, and how slowly light goes from hair to hair
   float pale = log(max(dot(color, LUMA), 0.002)), slow = 2.0 * (0.2 + 0.058 * pale * pale);
   vec3 dark = log(max(color, vec3(0.002))), take = dark * dark / 32.6;
-  float tv = dot(along, eye), cv = sqrt(max(1.0 - tv * tv, 0.0)), deep = 1.0 / sqrt(1.0 - 0.416 * tv * tv);
-  vec3 once = exp(-1.9 * deep * take), twice = exp(-3.6 * deep * take);
+  float tv = dot(along, eye), cv = sqrt(max(1.0 - tv * tv, 0.0)), slant = 1.0 / sqrt(1.0 - 0.416 * tv * tv);
+  vec3 once = exp(-1.9 * slant * take), twice = exp(-3.6 * slant * take);
   float gloss2 = uGloss * uGloss;
   vec3 front = vec3(0.0), behind = vec3(0.0);
   float open = uRoom * pow(room, slow) + uFloor;
@@ -338,10 +340,13 @@ void main() {
   sent += behind + (clear - dot(clear, LUMA)) * back;
 
   // A ribbon that faces the camera, a pixel wider than the hair on either side. The canvas holds what the film shows, not
-  // light, so the hair is given the colour that makes the canvas right where the light behind it is as expected.
+  // light, and hairs lie on it one over the other. So a hair gets the colour of a pile so deep that nothing shows behind
+  // it, and the cover with which it takes as many hairs on the canvas as in the light to come most of the way there.
   float wide = 2.0 * size.z * uRadius * uWiden * mix(1.0, 0.25, s) / uPixel, middle = wide < 2.0 ? wide - 0.25 * wide * wide : 1.0;
-  vec3 seen = shown(sent * middle + back * (1.0 - hides * middle)) - shown(back) * (1.0 - hides * middle);
-  vColor = vec4(max(seen, 0.0) / middle, hides);
+  vec3 deep = sent / hides, bare = shown(back), pile = shown(deep), most = shown(mix(deep, back, ${LEFT}));
+  float gap = dot(bare - pile, LUMA), share = abs(gap) < 0.02 ? ${LEFT} : clamp(dot(most - pile, LUMA) / gap, 0.02, 0.98);
+  float cover = 1.0 - pow(1.0 - hides * middle, log(share) / log(${LEFT}));
+  vColor = vec4(pile * cover, cover) / middle;
   vAcross = vec2(position.y * (0.5 * wide + 1.0), 0.5 * wide);
   vec4 view = viewMatrix * vec4(here + normalize(cross(along, eye)) * vAcross.x * uPixel, 1.0);
   gl_Position = projectionMatrix * view;
