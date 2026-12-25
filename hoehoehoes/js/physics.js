@@ -98,9 +98,9 @@ const BLOW_S = 0.06;
 // How much of the wind that hair feels everything else does. Flesh feels it where it faces it, and not under the shorts, whose
 // cloth stays where it is.
 const CATCHES = { flesh: 0.16, cheek: 0.30, head: 0.02, chin: 0.80, bobble: 0.55 }, COVERED = /^(hip|lap|thigh|outside|inside)/, FACING = 0.30;
-// What a toy moves counts for nobody, unless a hand was on him within HAND_S seconds. A toy is at it until TOY_S seconds
-// after it stopped.
-const HAND_S = 1.2, TOY_S = 2.5, SHAKEN = 1.0;
+// What a toy moves counts for nobody, unless a visitor moved him within HAND_S seconds. A toy is at it until TOY_S seconds
+// after it stopped, and all that time a hand that has not pulled him PULLED metres only rests on him.
+const HAND_S = 1.2, TOY_S = 2.5, SHAKEN = 1.0, PULLED = 0.04;
 
 // Input writes drive, the acceleration on every mass in metres per second squared.
 export const drive = new THREE.Vector3();
@@ -113,7 +113,7 @@ const riders = [], swingers = [], watchers = new Set(), changers = new Set(), pu
 const spin = new THREE.Quaternion(), back = new THREE.Quaternion();
 export let flesh = null;
 let picker = null, shorts = null, kicks = [], chest = null, heading = null, sinceFast = null, clock = 0, breath = 0, laughing = Infinity;
-let parted = true, sinceJiggle = JIGGLE_GAP, sinceSlap = SLAP_GAP, caused = false, sinceHand = Infinity, sinceToy = Infinity;
+let parted = true, sinceJiggle = JIGGLE_GAP, sinceSlap = SLAP_GAP, caused = false, sinceHand = Infinity, sinceMoved = Infinity, sinceToy = Infinity;
 let heard = () => {}, felt = () => {}, amused = () => {}, slapped = () => {};
 // `standing` is true while a record is shown instead of him, `numbers` what the picture was last made of
 let root = null, hat = null, standing = false, numbers = null, posed = false;
@@ -221,13 +221,15 @@ function skinAt(at, body) {
 
 // ---- what sets him going
 
-// Somebody did something to him: a visitor, or the toy of that name.
-function did(by) {
+// Somebody did something to him: a visitor, who has pulled him that far if it was a pull, or the toy of that name.
+function did(by, pulled = Infinity) {
   if (by) {
     sinceToy = 0;
     return;
   }
   sinceHand = 0;
+  if (sinceToy <= TOY_S && pulled < PULLED) return;
+  sinceMoved = 0;
   caused = true;
 }
 
@@ -346,27 +348,38 @@ function hold({ mesh, v }) {
     : near[under] > 0.35 ? flesh.grip(place, normal, [flesh.joints[under]], [1], GRIP_HZ) : null;
   if (!held) return null;
   const out = normal.clone(), reach = 1.5 * held.far;
+  let farthest = 0;
   const pull = (x, y) => {
     const far = Math.hypot(x, y), give = saturate(far, reach), lifted = THREE.MathUtils.smoothstep(far, 0.004, 0.03);
     way.copy(out).multiplyScalar(LIFTS * far * give * lifted - POKE * (1 - lifted));
     held.goal.x = x * give + way.x;
     held.goal.y = y * give + way.y;
     held.goal.z = way.z;
-    if (far > 0.004) did();
+    farthest = Math.max(farthest, far);
+    if (far > 0.004) did("", farthest);
   };
   pull(0, 0);
-  return { name: flesh.names[under], place, pull, let: held.let };
+  return { name: flesh.names[under], place, pull,
+           let() {
+             if (farthest > PULLED) sinceMoved = 0;
+             held.let();
+           } };
 }
 
 function holdSwinger(s) {
   const reach = 1.6 * s.type.far, from = s.x.clone(), mine = s.goal = from.clone();
+  let farthest = 0;
   return { name: s.name, place: s.centre,
            pull(x, y) {
-             const give = saturate(Math.hypot(x, y), reach);
+             const far = Math.hypot(x, y), give = saturate(far, reach);
              s.goal = mine.set(from.x + x * give, from.y + y * give, from.z);
-             did();
+             farthest = Math.max(farthest, far);
+             did("", farthest);
            },
-           let() { if (s.goal === mine) s.goal = null; } };
+           let() {
+             if (farthest > PULLED) sinceMoved = 0;
+             if (s.goal === mine) s.goal = null;
+           } };
 }
 
 // ---- moving on
@@ -444,7 +457,7 @@ function step(t, time) {
 }
 
 // Whether what moves him now is a visitor's doing.
-export const counts = () => sinceToy > TOY_S || sinceHand < HAND_S;
+export const counts = () => sinceToy > TOY_S || sinceMoved < HAND_S;
 // Seconds since a visitor last had a hand on him or shook him.
 export const handsOff = () => sinceHand;
 
@@ -566,8 +579,10 @@ function bounced(dt) {
 function count(dt) {
   const turned = bounced(dt);
   sinceHand += dt;
+  sinceMoved += dt;
   sinceToy += dt;
-  if (flesh.grips.size || swingers.some((s) => s.goal) || way.copy(drive).sub(driveWas).lengthSq() > SHAKEN * SHAKEN) sinceHand = 0;
+  if (flesh.grips.size || swingers.some((s) => s.goal)) sinceHand = 0;
+  if (way.copy(drive).sub(driveWas).lengthSq() > SHAKEN * SHAKEN) sinceHand = sinceMoved = 0;
   driveWas.copy(drive);
   // what a toy does to him later is not the visitor's any more
   if (!counts()) caused = false;

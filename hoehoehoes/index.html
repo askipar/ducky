@@ -118,6 +118,8 @@
   .show :is(header, #tags, #offer, #ho, #tricks, #dock, #zoom) { opacity: 0; visibility: hidden; }
   .show #dock { position: absolute; bottom: 0; }
   .show #caption { translate: 0 calc(var(--row) + 0.5rem); }
+  /* while no controls are out he stands lower, and over the footer it would be written on his shorts: it goes under the title */
+  body:not(.docked, .show) #caption { position: fixed; inset: calc(var(--top) + 4.25rem) auto auto var(--left); max-width: max(12rem, min(22rem, 50vw - 34vh - var(--left))); text-align: left; }
   #skip { position: fixed; inset: 0; cursor: default; }
   /* the frame says that the keyboard is heard, then leaves the picture alone */
   #skip:focus-visible { outline-offset: -0.375rem; animation: unframe 1.5s 0.5s forwards; }

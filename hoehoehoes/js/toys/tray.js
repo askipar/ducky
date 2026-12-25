@@ -97,7 +97,7 @@ function fill(toys) {
 function tagFor(toy) {
   const tag = make("button", "trick", { innerHTML: `${ICONS[toy.name] ? draw(toy.name) : tricks.innerHTML}<span></span>` });
   tag.lastChild.textContent = toy.label ?? toy.name;
-  tag.setAttribute("aria-pressed", "false");
+  if (!toy.always) tag.setAttribute("aria-pressed", "false");
   // a click without a finger or a mouse comes from the keyboard
   tag.addEventListener("click", (e) => take(toy, e.detail === 0));
   tags.set(toy.name, tag);
@@ -106,6 +106,7 @@ function tagFor(toy) {
 
 let leaving = 0, chosen = "";
 function take(toy, byKey) {
+  if (toy.always && isOn(toy.name)) return ask(toy);
   toggle(toy.name);
   clearTimeout(leaving);
   const on = isOn(toy.name);
@@ -115,6 +116,17 @@ function take(toy, byKey) {
   chosen = byKey ? toy.name : "";
   leaving = setTimeout(closeTin, LINGER_MS);
   arrive(toy);
+}
+
+// One that is always on is not turned off by its tag, but shows again what it has.
+async function ask({ name, label = name, load }) {
+  sound("on");
+  await closeTin();
+  try {
+    (await load()).again?.();
+  } catch {
+    caption(`${label} did not arrive. Try again, or reload the page.`);
+  }
 }
 
 // The beads run round the button while a toy is on its way. A module that is here already is not fetched again.
@@ -133,7 +145,7 @@ async function arrive({ name, label = name, load }) {
 function refresh() {
   const toys = allToys();
   if (toys.length !== tags.size || toys.some(({ name }) => !tags.has(name))) fill(toys);
-  for (const [name, tag] of tags) tag.setAttribute("aria-pressed", isOn(name));
+  for (const { name, always } of toys) if (!always) tags.get(name).setAttribute("aria-pressed", isOn(name));
   tricks.hidden = !toys.length;
   document.getElementById("about-tin").hidden = !toys.length;
   tricks.classList.toggle("warm", toys.some(({ name, always }) => !always && isOn(name)));
@@ -211,8 +223,8 @@ async function rattle() {
 
 // ---- the strip for a toy's controls
 
-// The room between the hems of his shorts and the strip, rem; in an upright window a line of the caption goes there.
-const docked = new Map(), GAP = 0.5, LINE_GAP = 2.25, upright = matchMedia("(orientation: portrait)");
+// The room between the hems of his shorts and the strip, rem; in an upright window two lines of the caption go there.
+const docked = new Map(), GAP = 0.5, LINE_GAP = 3.5, upright = matchMedia("(orientation: portrait)");
 let seen = null, going = null;
 
 export function dock(name, element) {
@@ -370,7 +382,9 @@ export function chip(text, onTap = () => {}, seconds = 7, icon = "") {
 
 // ---- only the picture
 
-let showing = false, skipped = null, before = null;
+// A finger that taps twice does not end what its first tap began: so long a show takes no taps.
+const TWICE_MS = 800;
+let showing = false, since = 0, skipped = null, before = null;
 
 export function stageOnly(on) {
   if (on === showing) return;
@@ -379,6 +393,7 @@ export function stageOnly(on) {
     closeTin();
     offered?.drop();
     before = document.activeElement;
+    since = performance.now();
   } else skipped = null;
   skip.hidden = !on;
   glide(() => {
@@ -404,7 +419,9 @@ function endShow() {
     stageOnly(false);
   }
 }
-skip.addEventListener("click", endShow);
+skip.addEventListener("click", () => {
+  if (performance.now() - since > TWICE_MS) endShow();
+});
 addEventListener("keydown", (e) => {
   if (showing && e.key === "Escape") endShow();
 });

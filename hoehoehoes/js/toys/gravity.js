@@ -42,7 +42,7 @@ const WORLDS = {
   Mars: {
     pull: 0.378, slow: 0.60, round: 0.15, sea: 0, loud: 1, light: { him: [1.07, 0.94, 0.84], room: [1.18, 0.68, 0.50], fairy: 0.8 },
     stand: { rise: 0.006, bow: -0.05 }, bob: {},
-    air: ["wind", 0.10, 0.85], idle: ["proud"], words: "Mars. Everything sits a little higher, and he has noticed.",
+    air: ["wind", 0.10, 0.85], idle: ["proud"], words: "Mars. Lunch weighs a third here.",
     disc: ["radial-gradient(circle at 46% -8%, #fbe9da 20%, #0000 27%)", "radial-gradient(circle at 64% 62%, #93411f 14%, #0000 34%)", "#cf6c3d"],
   },
   Earth: {

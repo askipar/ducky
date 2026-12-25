@@ -51,7 +51,7 @@ const vector = (...at) => new THREE.Vector3(...at);
 const BIG = 0.8, FIRST_BIG = 0.66, LAUGH_BIG = 1.25, OFFER_S = 7, REST_S = 13, BIGGER = 1.15, LEAD_S = 0.3;
 const OFFERED = ["chest", "belly_high", "belly_low", "flank"];
 
-let stage = null, best = null, last = null, offer = null, showing = null, crew = null;
+let stage = null, best = null, last = null, latest = null, offer = null, showing = null, crew = null;
 
 export function describe({ region, side, kind, g, speed, stretch, ripples, seconds, boinks, slaps, rings }) {
   return { region, side, kind, g, speed, stretch, ripples, seconds, boinks, slaps, rings, record: best === null || g > best, best };
@@ -62,8 +62,6 @@ export function start(theStage) {
   last = { at: -Infinity };
   record(BY);
   onBig(BY, consider);
-  // it is on from the start: whoever turns it on by hand has had it off, and is told what it waits for
-  if (document.body.classList.contains("open")) caption("Replays are on. Give him a good wobble.");
 }
 
 function consider(event) {
@@ -76,6 +74,13 @@ function consider(event) {
   if (!piece) return;
   const notes = study(piece, event);
   last = { at: frame.to, kind: event.kind, region: event.region, speed: event.speed };
+  getReady();
+  const { region, side, past } = notes;
+  latest = [{ ...facts, region, side, past }, piece, notes];
+  offer = chip("Watch that again", () => present(...latest), OFFER_S, BY);
+}
+
+function getReady() {
   prepare("whoosh", "chime", "oof", "ooh", "replay_rewind", "replay_boom", "replay_clap", "replay_rise");
   // the show around it, if there is one by the time that it is wanted
   import("./broadcast.js").then((module) => {
@@ -83,8 +88,14 @@ function consider(event) {
     return module.ready?.();
   }).catch(() => {});
   cover ??= coverHim(stage);
-  const { region, side, past } = notes;
-  offer = chip("Watch that again", () => present({ ...facts, region, side, past }, piece, notes), OFFER_S, BY);
+}
+
+// Whoever asks for it by its tag sees the last one once more, or is told what it waits for.
+export function again() {
+  if (showing) return;
+  if (!latest) return caption("Give him a good wobble first, then watch it again.", { seconds: 5 });
+  getReady();
+  present(...latest);
 }
 
 // ---- reading the record
@@ -370,7 +381,7 @@ export function stop() {
   finish(true);
   cover?.removeFromParent();
   cover?.material.dispose();
-  stage = offer = cover = null;
+  stage = offer = cover = latest = null;
 }
 
 // ---- what is heard

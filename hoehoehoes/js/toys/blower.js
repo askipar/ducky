@@ -114,7 +114,9 @@ function placeUnder(x, y, out) {
 // Where both ends of it ought to be to blow at `goal` from the side it is on, so far under the window's edge.
 function place(low, sunk) {
   const { machine, engine, side } = it, z = min(0.60, goal.z + 0.42), left = rayAt(-1, 0, z, spot).x, right = rayAt(1, 0, z, spot).x, wide = ease(0.55, 0.95, (right - left) / 2);
-  const x = clamp(goal.x - side * mix(0.30, 0.58, wide), left + 0.12, right - 0.12), y = max(goal.y - mix(0.50, 0.36, wide), low + 0.13);
+  // aimed low it comes in level, from beside the picture, or its tube would stand up in front of his shorts
+  const under = ease(0.12, -0.18, goal.y), out = 0.35 * under * (1 - wide);
+  const x = clamp(goal.x - side * mix(mix(0.30, 0.62, under), 0.58, wide), left + 0.12 - out, right - 0.12 + out), y = max(goal.y - mix(mix(0.50, 0.15, under), 0.36, wide), low + 0.13);
   heavy.goal.set(side * min(side * x, -ASIDE), min(y, goal.y - 0.04), z);
   X.subVectors(goal, heavy.goal).normalize();
   mouth.goal.copy(goal).addScaledVector(X, -GAP - engine.kick);
@@ -129,7 +131,7 @@ function hold(dt) {
   if (aim.known) placeUnder(aim.x, aim.y, goal);
   else goal.set(-0.03, 0.02, frontAt(-0.03, 0.02));
   // never straight at his shorts, but past them
-  if (goal.y < -0.42 && goal.y > -0.72 && abs(goal.x) < 0.20) goal.x = 0.20 * (goal.x < 0 || goal.x === 0 && it.side > 0 ? -1 : 1);
+  if (goal.y < -0.33 && goal.y > -0.72 && abs(goal.x) < 0.20) goal.x = 0.20 * (goal.x < 0 || goal.x === 0 && it.side > 0 ? -1 : 1);
   // to change sides it goes down out of the picture and comes up again over there
   const low = rayAt(0, -1, 0.5, spot).y, leaves = it.side * goal.x > SWAP;
   place(low, leaves ? 1 : 0);
