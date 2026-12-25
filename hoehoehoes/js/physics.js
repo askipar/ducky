@@ -77,7 +77,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 // strength 1, metres per second. What is no flesh has the name of its bone.
 const SIDED = {
   pec: { at: [0.105, -0.01, 0.19], over: 0.060, go: [-0.30, 1.00, 0.15] },
-  shoulder: { at: [0.190, 0.115, 0.075], over: 0.070, go: [-0.10, 0.80, 0.25] },
+  shoulder: { at: [0.190, 0.115, 0.090], over: 0.070, go: [-0.10, 0.80, 0.25] },
   flank: { at: [0.205, -0.27, 0.09], over: 0.070, go: [-0.95, 0.15, 0.05] },
   thigh: { at: [0.140, -0.66, 0.10], over: 0.085, go: [0.45, 0.75, 0.15] },
   cheek: { bone: "cheek", go: [0.32, 0.12, 0.22] },
@@ -86,7 +86,7 @@ const SIDED = {
 const mirrored = (tag, [x, y, z]) => [tag === "L" ? x : -x, y, z];
 export const SPOTS = {
   belly_high: { at: [0, -0.17, 0.27], over: 0.090, go: [0, 0.75, -0.55] },
-  belly_low: { at: [0, -0.35, 0.25], over: 0.095, go: [0, 1.05, 0.20] },
+  belly_low: { at: [0, -0.35, 0.275], over: 0.095, go: [0, 1.05, 0.20] },
   head: { bone: "head", go: [0, -0.30, 0.55] },
   beard: { bone: "chin", go: [0.15, 0.80, 0.70] },
   bobble: { bone: "bobble", go: [1.10, 0.80, 0.15] },

@@ -211,7 +211,8 @@ async function rattle() {
 
 // ---- the strip for a toy's controls
 
-const docked = new Map(), STRIP_GAP = 8;
+// The room between the hems of his shorts and the strip, rem; in an upright window a line of the caption goes there.
+const docked = new Map(), GAP = 0.5, LINE_GAP = 2.25, upright = matchMedia("(orientation: portrait)");
 let seen = null, going = null;
 
 export function dock(name, element) {
@@ -228,7 +229,8 @@ export function undock(name) {
 function makeWay() {
   let top = 0;
   for (let one = strip; one; one = one.offsetParent) top += one.offsetTop;
-  standOver(seen ? innerHeight - top + STRIP_GAP : 0);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  standOver(seen ? innerHeight - top + (upright.matches ? LINE_GAP : GAP) * rem : 0);
 }
 addEventListener("resize", makeWay);
 

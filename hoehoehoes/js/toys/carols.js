@@ -509,27 +509,28 @@ function tell(text, seconds) {
   const { line, strip: { sheet } } = state, inStrip = roomy.matches;
   if (line?.inStrip !== inStrip) line?.drop();
   if (!inStrip) {
-    const { drop } = caption(text, { seconds }), shown = document.getElementById("caption");
-    // nothing is written on the shorts: where the page has its captions there, he sings without words
-    if (overShorts(shown.getBoundingClientRect())) {
+    const { drop } = caption(text, { seconds }), shown = document.getElementById("caption"), box = shown.getBoundingClientRect();
+    // nothing is written on the shorts: where the page has its captions there, he sings without words, and where the bell
+    // would hop across them, without the bell
+    if (overShorts(box)) {
       drop();
       shown.hidden = true;
     }
-    return { drop, inStrip };
+    return { drop, inStrip, hops: !overShorts(box, LEAP_PX) };
   }
   const words = document.createElement("span"), drop = () => words.remove();
   words.append(text);
   sheet.replaceChildren(words);
   words.animate({ opacity: [0.3, 1] }, 160);
   if (seconds < Infinity) later(now() + seconds, drop);
-  return { drop, inStrip };
+  return { drop, inStrip, hops: true };
 }
 
-// Whether words, and the bell that hops this far above them, are in front of the shorts, which reach from the belt to the hem.
+// Whether words, and what hops so many pixels above them, are in front of the shorts, which reach from the belt to the hem.
 const SHORTS = [new THREE.Vector3(-0.29, -0.45, 0.2), new THREE.Vector3(0.29, -0.62, 0.2)], LEAP_PX = 36;
-function overShorts({ left, right, top, bottom }) {
+function overShorts({ left, right, top, bottom }, leap = 0) {
   const [from, to] = SHORTS.map((corner) => onScreen(corner, new THREE.Vector2()));
-  return left < to.x && right > from.x && top - LEAP_PX < to.y && bottom > from.y;
+  return left < to.x && right > from.x && top - leap < to.y && bottom > from.y;
 }
 
 function showLine(k) {
@@ -541,6 +542,7 @@ function showLine(k) {
   const plain = text.textContent.trim();
   text.toString = () => plain;
   state.line = { ...tell(text, Infinity), k, spans, hop, places: null, lit: -1 };
+  hop.hidden = !state.line.hops;
 }
 
 function sing(s) {
@@ -553,7 +555,7 @@ function sing(s) {
     line.spans.forEach((span, j) => { span.className = j < i ? "said" : j === i ? "now" : ""; });
     line.lit = i;
   }
-  if (calm.matches || !line.hop.isConnected) return;
+  if (calm.matches || line.hop.hidden || !line.hop.isConnected) return;
   if (!line.places) {
     const from = line.hop.getBoundingClientRect();
     line.places = line.spans.map((span) => {
@@ -816,6 +818,7 @@ const STYLE = `
 .sung .said { color: #fff3dc; }
 .sung .now { color: #ffcf7d; text-shadow: 0 0 0.75rem rgb(255 178 92 / 0.9); }
 .hop { position: relative; display: inline-block; width: 0; height: 0; }
+.hop[hidden] { display: none; }
 .hop i { position: absolute; left: -0.46875rem; top: -0.8125rem; width: 0.9375rem; height: 0.9375rem; border-radius: 50%; background: radial-gradient(circle at 36% 28%, #fff7dc, #ecb653 42%, #8d5413 96%); box-shadow: 0 0.0625rem 0.25rem rgb(12 7 4 / 0.7); will-change: transform; }
 .hop i::after { content: ""; position: absolute; left: 18%; right: 18%; top: 58%; height: 0.125rem; border-radius: 1rem; background: #4a2706; }
 @media (prefers-reduced-motion: reduce) { .hop { display: none; } }

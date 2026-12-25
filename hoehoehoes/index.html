@@ -135,6 +135,8 @@
     /* between the buttons, right under him; where there is no room for that, as near as can be */
     #stack { inset: auto var(--lead) 0; }
     .show #caption { translate: none; }
+    /* over a toy's controls it would be written on his shorts: it goes beside him, over the big button */
+    .docked:not(.show) #caption { position: fixed; left: var(--left); bottom: calc(var(--bottom) + var(--row) + 1.5rem); max-width: max(12rem, 50vw - 34vh - var(--left) - 1.75rem); text-align: left; }
     #offer button { max-width: 16rem; }
   }
   @media (orientation: landscape) and (max-width: 48em) { #stack { right: 6.75rem; } }
