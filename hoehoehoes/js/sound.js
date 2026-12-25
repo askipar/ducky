@@ -139,8 +139,13 @@ export function addSound(name, sound) {
 
 // ---- working the sounds out
 
+const wantAll = (name) => SOUNDS.get(name)?.takes.forEach((_, take) => want(name, take));
+
+// What a toy asks for goes before all that is waiting already.
 export function prepare(...names) {
-  for (const name of names) SOUNDS.get(name)?.takes.forEach((_, take) => want(name, take));
+  const before = waiting.length;
+  names.forEach(wantAll);
+  waiting.unshift(...waiting.splice(before));
 }
 
 // Puts one version of a sound on the list of what is to be worked out, at its head if somebody is waiting for it.
@@ -299,7 +304,7 @@ function open() {
   limiter.connect(half).connect(rounded).connect(master).connect(context.destination);
   waiting.unshift({ start: () => echoes(context.sampleRate), done: (sides) => { room.buffer = bufferOf(context.sampleRate, ...sides); } });
   for (const [name, take] of FIRST) {
-    if (take === undefined) prepare(name);
+    if (take === undefined) wantAll(name);
     else want(name, take);
   }
 }

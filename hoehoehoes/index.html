@@ -228,8 +228,12 @@
   .kind:nth-of-type(odd) .trick:nth-of-type(odd) { rotate: -0.7deg; }
   .kind:nth-of-type(even) .trick:nth-of-type(odd) { rotate: 0.8deg; }
   .kind .trick:nth-of-type(even) { rotate: 0.4deg; }
-  #shut { align-self: end; justify-self: center; width: auto; padding: 0 0.75rem; color: var(--soft); }
-  #shut::before, #shut::after { content: none; }
+  #ways { display: flex; align-self: end; justify-self: center; }
+  #ways .trick { width: auto; min-width: 44px; padding: 0 0.75rem; color: var(--soft); white-space: nowrap; }
+  #ways .trick::before, #ways .trick::after { content: none; }
+  /* there is not room for the words of both */
+  #shut:not(:has(+ [hidden])) { padding: 0; justify-content: center; }
+  #shut:not(:has(+ [hidden])) span { position: absolute; clip-path: inset(50%); }
   #shut svg { width: 1.25rem; height: 1.25rem; }
   @media (hover: hover) { .trick:hover::after { filter: brightness(1.25); } .trick[aria-pressed="true"]:hover::after { filter: brightness(1.04); } #shut:hover { color: var(--type); } }
   @media (orientation: portrait) {
@@ -375,7 +379,10 @@
 <div id="tray">
   <div id="box">
     <h2 id="tin-title">Tin of tricks</h2>
-    <button id="shut" class="trick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10m0-10L7 17"/></svg><span>Close</span></button>
+    <div id="ways">
+      <button id="shut" class="trick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10m0-10L7 17"/></svg><span>Close</span></button>
+      <button id="off" class="trick" hidden><span>All off</span></button>
+    </div>
   </div>
   <div id="lid" aria-hidden="true"></div>
 </div>

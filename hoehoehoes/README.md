@@ -5,7 +5,7 @@ wobble when you drag, tap or shake him. It lives at https://duckies.party/hoehoe
 [Booboink](https://github.com/SlimeCodex/Booboink) by SlimeCodex.
 
 There is no build step. The files in this folder are the page: plain JavaScript modules, three.js r170 in `vendor`, one
-model, one file of hair and a handful of pictures. A computer fetches about 10 MB, a phone about 8.
+model, one file of hair and a handful of pictures. A computer fetches about 11 MB, a phone about 9.
 
 ## Try it on your own computer
 

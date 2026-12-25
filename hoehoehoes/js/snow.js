@@ -27,7 +27,7 @@ export const PLACES = {
   shoulder_L: [0.09, 0.33, 0.05, 0.25], chest_L: [0, 0.24, -0.07, 0.08], arm_L: [0.26, 0.52, -0.62, 0.05],
   shoulder_R: [-0.33, -0.09, 0.05, 0.25], chest_R: [-0.24, 0, -0.07, 0.08], arm_R: [-0.52, -0.26, -0.62, 0.05],
 };
-const SOFT = 0.03, BEARD_LIES = 0.6, BEARD_Z = 0.19;
+const SOFT = 0.03, BEARD_LIES = 0.6, BEARD_Z = 0.19, BACK = -0.3;
 // What is left when the toys are gone melts this fast, a second, and dries this fast.
 const THAWS = 5, DRIES = 1.6;
 
@@ -53,7 +53,8 @@ function survey() {
     const place = plain(mesh.geometry.attributes.position), faces = plain(mesh.geometry.attributes.normal);
     for (let j = 0; j < place.length; j += 3) {
       const i = Math.floor((place[j] - LEFT) / CELL) + WIDE * Math.floor((place[j + 1] - LOW) / CELL);
-      if (!(place[j + 2] > (depth[i] ?? Infinity))) continue;
+      // his back does not count where no point of his front is in a cell: a neighbour's value fills that below
+      if (!(place[j + 2] > (depth[i] ?? Infinity)) || faces[j + 2] < BACK) continue;
       depth[i] = place[j + 2];
       lies[i] = Math.max(0, faces[j + 1]);
     }
@@ -179,6 +180,9 @@ export function snowOn(by) {
   return handle;
 }
 onReturn((by) => users.delete(by));
+
+// The same for whoever only has to do with the snow that is there and does not keep it: null when nobody brought any.
+export const snowNow = () => (users.size ? handle : null);
 
 function paint(dt) {
   if (!users.size) {

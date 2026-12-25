@@ -8,7 +8,7 @@ import { gravity } from "../world.js";
 export function start(stage) { gravity("moon", 0.166); }   // stage: scene, camera, renderer, model, parts, pictures, studio, prepare(object)
 export function update(dt, his) {}                         // once a picture: seconds since the last one, 0.12 at most, and how many went by for him
 export function stop() {}
-// also, all optional: pause(), resume(), boink(hard, speed, counts), slap(speed), jiggle(), laugh(counts), ring(speed, side)
+// also, all optional: leave(), pause(), resume(), again(), boink(hard, speed, counts), slap(speed), jiggle(), laugh(counts), ring(speed, side)
 ```
 
 - **Whatever is borrowed in the toy's name goes back by itself when it is turned off**: gravity, wind, poses, pace, camera,
@@ -16,6 +16,9 @@ export function stop() {}
   textures. A toy that throws is turned off the same way, and the page goes on.
 - A toy may be turned on and off many times: set its state up in `start`, not at the top. Do not export `name`, `label`,
   `heading`, `group`, `always` or `load`.
+- `leave()` is for a toy that does not go from one picture to the next: it gives back a promise, and `stop()` comes when that is kept, after
+  a second and a half at most. It comes at once when a show begins, or if the toy is turned on again meanwhile.
+- `again()` is for a toy that is always on: its tag in the tin does not turn it off, but calls this, to show once more what it has.
 - Play him, Carols and Boogie take turns (`group: "band"`). All others go together: poses, winds, strikes, house lights and
   sounds add up, the slowest pace counts, the last toy to ask has gravity, the first to ask has the camera.
 - What a toy does to him is seen and heard but never counted. `counts` is true if a visitor did it.
@@ -104,6 +107,8 @@ const litres = snow.take("shoulder_L", 0.5);       // brushed or shaken off, to 
 snow.melt("beard", 0.02); snow.dry(0.01);          // melting leaves him wet: dark, shiny, the hair in strands. soak(where, amount) wets without snow
 snow.amount("belly"); snow.wetness("belly"); snow.thickest("belly");   // 0 to 1.5; 0 to 1; a place at rest with much of it, or null, for whereIs
 ```
+
+A toy that has something to do with the snow that is there, but brings none, asks `snowNow()`: the same, or null while nobody has any.
 
 Names: `hat beard belly`, and `shoulder_ chest_ arm_` with `L` or `R`. It settles where he faces up, goes with him as he wobbles, and never lies under the belt.
 

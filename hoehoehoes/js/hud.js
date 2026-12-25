@@ -26,8 +26,11 @@ export function tellUser(text) {
   note.textContent = text;
 }
 
-// Says something to people who listen to the page instead of looking at it. What is said in quick succession is all heard.
+// Says something to people who listen to the page instead of looking at it. What is said in quick succession is all heard, and
+// what is said behind an open dialog, which nobody hears, waits until that is closed.
 export function say(text) {
+  const open = document.querySelector("dialog[open]");
+  if (open) return void open.addEventListener("close", () => say(text), { once: true });
   const words = said.appendChild(document.createElement("p"));
   words.textContent = text;
   setTimeout(() => words.remove(), SAID_MS);

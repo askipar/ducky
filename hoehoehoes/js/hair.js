@@ -324,11 +324,11 @@ void main() {
     rise = here - foot;
     along = normalize(ways);
   }
-  // the ends lag behind, and swing round rather than stretch
-  float pull = s * size.w * uStep / uEnds, was = length(rise);
-  vec3 hung = rise + lag.xyz * pull * pull;
+  // the ends lag behind, those of long hair no more than twice as far as its spring, and swing round rather than stretch
+  float pull = s * size.w * uStep / uEnds, held = 1.0 + 0.5 * pull * pull, was = length(rise);
+  vec3 hung = rise + lag.xyz * pull * pull / held;
   rise = was > 1e-6 ? hung * was / max(length(hung), 1e-6) : rise;
-  along = normalize(along + lag.xyz * 2.0 * pull / uEnds);
+  along = normalize(along + lag.xyz * 2.0 * pull / (uEnds * held * held));
   vec3 here = foot + rise, eye = normalize(cameraPosition - here);
 
   #if defined(PARTY) || defined(SNOW)

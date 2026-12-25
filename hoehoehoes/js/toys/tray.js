@@ -21,7 +21,8 @@
 // called when the visitor changes something, never when the toy does.
 //   holdButton({ label, icon, key, onHold(held) })
 //                         is on while it is held, or while that key is down anywhere on the page, " " for the space bar.
-//                         Set its .fill from 0 to 1 for a ring round it.
+//                         Set its .fill from 0 to 1 for a ring round it. Controls that take letters themselves, such as a
+//                         piano, say so with data-letters: while they are the ones to be seen, no other toy's button gets any.
 //   dial({ label, stops, at, onTurn(name, index) })
 //                         a wheel with a name at each stop. Its .at is the name it stands at, to read or to set.
 //   slider({ label, min, max, step, at, show(value), onSlide(value) })
@@ -32,7 +33,7 @@
 import { say } from "../hud.js";
 import { onSound, play, prepare } from "../sound.js";
 import { standOver } from "../stage.js";
-import { allToys, isOn, onReturn, onToysChanged, toggle } from "../toys.js";
+import { allToys, isOn, onReturn, onToysChanged, turnOff, turnOn } from "../toys.js";
 
 const ICONS = {
   snowglobe: '<circle cx="12" cy="9.700" r="7.200"/><path d="M7.800 15.600 6.200 19.700c-.3.800.2 1.500 1 1.500h9.600c.8 0 1.300-.7 1-1.500l-1.600-4.100M5.500 12.600c2.200-1.700 4.300-1 6.500-.4 2.200.6 4.300.6 6.400-.7M9 6.300v.01M12.600 8.200v.01M15 5.700v.01"/>',
@@ -46,8 +47,8 @@ const ICONS = {
 };
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const { tricks, tin, tray, box, lid, shut, dock: strip, caption: line, offer, skip } =
-  Object.fromEntries(["tricks", "tin", "tray", "box", "lid", "shut", "dock", "caption", "offer", "skip"].map((id) => [id, document.getElementById(id)]));
+const { tricks, tin, tray, box, lid, ways, shut, off, dock: strip, caption: line, offer, skip } =
+  Object.fromEntries(["tricks", "tin", "tray", "box", "lid", "ways", "shut", "off", "dock", "caption", "offer", "skip"].map((id) => [id, document.getElementById(id)]));
 const { body } = document;
 
 const make = (tag, className, more = {}) => Object.assign(document.createElement(tag), { className, ...more });
@@ -72,8 +73,9 @@ onSound((on) => on && prepare("pop", "chime"));
 
 const tags = new Map();
 const SWING = [{ transform: ["rotate(-6deg)", "rotate(4deg)", "rotate(-2deg)", "none"] }, { duration: 560, easing: "ease-in-out" }];
-// How long the tin stays open after a toy was taken out: time enough to see it light up and to take another one.
-const LINGER_MS = 600;
+// How long the tin stays open after a toy was taken out or put away: time enough to see its tag change and to take another one,
+// and longer after one was put away while there are others that may go as well.
+const LINGER_MS = 600, LONGER_MS = 1600;
 
 // A column for each heading of the register, and a tag in it for each toy.
 function fill(toys) {
@@ -86,11 +88,11 @@ function fill(toys) {
     kind.setAttribute("aria-labelledby", title.id);
     kind.style.gridArea = `2 / ${i + 1}`;
     kind.append(title, ...some.map(tagFor));
-    shut.before(kind);
+    ways.before(kind);
   });
-  // Close lies where the tin has room, under a column that is shorter than the others
+  // the ways out lie where the tin has room, under a column that is shorter than the others
   const long = [...kinds.values()].map((some) => some.length), short = Math.min(...long);
-  shut.style.gridArea = short < Math.max(...long) ? `2 / ${long.indexOf(short) + 1}` : "3 / 1 / auto / -1";
+  ways.style.gridArea = short < Math.max(...long) ? `2 / ${long.indexOf(short) + 1}` : "3 / 1 / auto / -1";
   box.style.setProperty("--kinds", kinds.size);
 }
 
@@ -104,41 +106,57 @@ function tagFor(toy) {
   return tag;
 }
 
+// The toys that somebody took out of the tin.
+const taken = () => allToys().filter(({ name, always }) => !always && isOn(name));
+
 let leaving = 0, chosen = "";
-function take(toy, byKey) {
-  if (toy.always && isOn(toy.name)) return ask(toy);
-  toggle(toy.name);
+const closeIn = (ms) => {
   clearTimeout(leaving);
-  const on = isOn(toy.name);
-  sound(on ? "on" : "off");
-  if (!on) return;
-  if (!calm.matches) tags.get(toy.name).animate(...SWING);
-  chosen = byKey ? toy.name : "";
-  leaving = setTimeout(closeTin, LINGER_MS);
-  arrive(toy);
+  leaving = setTimeout(closeTin, ms);
+};
+function take(toy, byKey) {
+  const { name, label = name, always } = toy, was = isOn(name);
+  if (always && was) return ask(toy);
+  // the controls of another toy are in front of its own: they come back first
+  const hidden = was && docked.has(name) && docked.get(name) !== seen;
+  if (was && !hidden) {
+    turnOff(name);
+    sound("off");
+    return closeIn(taken().length ? LONGER_MS : LINGER_MS);
+  }
+  sound("on");
+  if (!calm.matches) tags.get(name).animate(...SWING);
+  chosen = byKey ? name : "";
+  closeIn(LINGER_MS);
+  if (!hidden) return arrive(toy);
+  dock(name, docked.get(name));
+  say(`${label}: its controls are back.`);
 }
+
+off.addEventListener("click", () => {
+  for (const { name } of taken()) turnOff(name);
+  sound("off");
+  closeTin();
+  say("All toys are off.");
+});
+
+const missing = ({ name, label = name }) => caption(`${label} did not arrive. Try again, or reload the page.`);
 
 // One that is always on is not turned off by its tag, but shows again what it has.
-async function ask({ name, label = name, load }) {
+async function ask(toy) {
   sound("on");
   await closeTin();
-  try {
-    (await load()).again?.();
-  } catch {
-    caption(`${label} did not arrive. Try again, or reload the page.`);
-  }
+  await toy.load().then(({ again }) => again?.(), () => missing(toy));
 }
 
-// The beads run round the button while a toy is on its way. A module that is here already is not fetched again.
-async function arrive({ name, label = name, load }) {
-  tricks.classList.add("busy");
-  try {
-    await load?.();
-    if (isOn(name)) say(`${label} is on.`);
-  } catch {
-    caption(`${label} did not arrive. Try again, or reload the page.`);
-  }
-  tricks.classList.remove("busy");
+// The beads run round the button until all that is on its way is there.
+let coming = 0;
+async function arrive(toy) {
+  tricks.classList.toggle("busy", ++coming > 0);
+  const here = await turnOn(toy.name);
+  tricks.classList.toggle("busy", --coming > 0);
+  if (here) say(`${toy.label ?? toy.name} is on.`);
+  else if (here === false) missing(toy);
 }
 
 // A toy came to the register, was turned on or was turned off.
@@ -148,7 +166,9 @@ function refresh() {
   for (const { name, always } of toys) if (!always) tags.get(name).setAttribute("aria-pressed", isOn(name));
   tricks.hidden = !toys.length;
   document.getElementById("about-tin").hidden = !toys.length;
-  tricks.classList.toggle("warm", toys.some(({ name, always }) => !always && isOn(name)));
+  const some = taken().length > 0;
+  tricks.classList.toggle("warm", some);
+  off.hidden = !some;
 }
 
 // It comes up shut, the lid swings open, and the tags in it settle.
@@ -204,12 +224,13 @@ tin.addEventListener("keydown", (e) => {
     const { x, y } = tag.getBoundingClientRect(), across = x - from.x, down = y - from.y, along = across * way[0] + down * way[1];
     return along > 8 ? along + 3 * Math.abs(across * way[1] + down * way[0]) : Infinity;
   };
-  const next = [...tags.values(), shut].sort((a, b) => far(a) - far(b))[0];
+  const next = [...tags.values(), shut, ...(off.hidden ? [] : [off])].sort((a, b) => far(a) - far(b))[0];
   if (far(next) < Infinity) next.focus();
 });
 
-// Until it has been opened, the top on its lid wobbles now and then, as if something in there wanted to come out.
-const RATTLES_MS = [9000, 30000, 60000];
+// Until it has been opened, the top on its lid wobbles and glows now and then, as if something in there wanted to come out; and
+// once, a little after he was first touched, there are words that say what it is.
+const RATTLES_MS = [4000, 8000, 15000, 30000], POINTS_MS = 3000;
 const RATTLE = [{ transform: ["none", "rotate(-14deg)", "rotate(11deg)", "rotate(-9deg)", "rotate(6deg)", "rotate(-3deg)", "none"] }, { duration: 1100, easing: "ease-in-out" }];
 let opened = false;
 async function rattle() {
@@ -217,8 +238,19 @@ async function rattle() {
   for (const ms of RATTLES_MS) {
     await wait(ms);
     if (opened) return;
-    if (!calm.matches && !document.hidden) tricks.firstElementChild.animate(...RATTLE);
+    if (document.hidden) continue;
+    if (!calm.matches) tricks.firstElementChild.animate(...RATTLE);
+    tricks.classList.add("warm");
+    await wait(RATTLE[1].duration);
+    refresh();
   }
+}
+
+async function point() {
+  while (!body.classList.contains("played")) await wait(500);
+  await wait(POINTS_MS);
+  while (!opened && (offered || showing || document.hidden)) await wait(1000);
+  if (!opened) chip("Open the tin", openTin, 8, tricks.querySelector("svg").innerHTML);
 }
 
 // ---- the strip for a toy's controls
@@ -400,8 +432,11 @@ export function stageOnly(on) {
     body.classList.toggle("show", on);
     body.classList.toggle("docked", Boolean(seen) && !on);
   });
-  if (on) skip.focus({ preventScroll: true });
-  else if (document.activeElement === body) (before?.isConnected && before !== body ? before : tricks).focus({ preventScroll: true });
+  if (on) return skip.focus({ preventScroll: true });
+  // what had it can only have it back once it is to be seen again
+  setTimeout(() => {
+    if (!showing && [body, skip].includes(document.activeElement)) (before?.isConnected && before !== body ? before : tricks).focus({ preventScroll: true });
+  }, 100);
 }
 
 export function onSkip(fn) {
@@ -438,6 +473,7 @@ addEventListener("blur", () => letGo());
 export function holdButton({ label, icon = "", key = "", onHold = () => {} }) {
   const button = make("button", "hold", { type: "button", innerHTML: `<i>${draw(icon)}</i><span></span>` });
   button.lastChild.textContent = label;
+  button.setAttribute("aria-pressed", "false");
   if (key) {
     button.dataset.key = key.toLowerCase();
     button.setAttribute("aria-keyshortcuts", key === " " ? "Space" : key);
@@ -447,6 +483,7 @@ export function holdButton({ label, icon = "", key = "", onHold = () => {} }) {
     if (on) held.add(button);
     else held.delete(button);
     button.classList.toggle("held", on);
+    button.setAttribute("aria-pressed", on);
     onHold(on);
   };
   button.addEventListener("pointerdown", (e) => {
@@ -478,9 +515,14 @@ export function holdButton({ label, icon = "", key = "", onHold = () => {} }) {
   return button;
 }
 
-// A key holds its button for as long as the toy is docked, even while another toy's controls are the ones to be seen. Space
-// and Enter still press a button that Tab went to; one that was only clicked on gives them up.
-const keyed = (key) => [...docked.values()].reverse().flatMap((element) => [element, ...element.querySelectorAll(".hold")]).find((one) => one.dataset.key === key.toLowerCase());
+// A key holds its button for as long as the toy is docked, even while another toy's controls are the ones to be seen; but if
+// those take letters themselves, which they say with data-letters, all letters are theirs. Space and Enter still press a
+// button that Tab went to; one that was only clicked on gives them up.
+function keyed(key) {
+  const letters = key !== " " && (seen?.matches("[data-letters]") || seen?.querySelector("[data-letters]"));
+  const strips = letters ? [seen] : [...docked.values()].reverse();
+  return strips.flatMap((element) => [element, ...element.querySelectorAll(".hold")]).find((one) => one.dataset.key === key.toLowerCase());
+}
 let tabbed = false;
 addEventListener("pointerdown", () => { tabbed = false; }, true);
 addEventListener("keydown", (e) => { tabbed ||= e.key === "Tab"; }, true);
@@ -703,3 +745,4 @@ onReturn((name) => {
 });
 refresh();
 rattle();
+point();

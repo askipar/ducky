@@ -415,7 +415,7 @@ void main() {
   float pace = 0.5 + 1.3 * fract(spot.z * 7.3), wave = sin(uTime * pace + spot.z * 40.0) + 0.5 * sin(uTime * pace * 2.3 + spot.z * 90.0);
   vGain = spot.w * wave * min(1.0 + uFairy.x, 1.0);
   float since = mod(uFairy.z - float(gl_InstanceID % 4), 4.0);
-  vShift = uFairy.y * (0.75 * exp(-1.6 * since) - 0.20);
+  vShift = uFairy.y * 0.60 * exp(-1.6 * since);
   gl_Position = vec4((place - uWindow.xy) / uWindow.zw, 1.0, 1.0);
 }`,
     fragmentShader: `

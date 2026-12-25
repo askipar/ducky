@@ -53,11 +53,13 @@ centroid varying vec3 vNormal, vRestNormal, vFlow[LAMPS];
 ${BEND_CODE}
 attribute vec3 _slope0, _slope1, _slope2, _slope3;
 
-vec3 bend(int bone, float share, vec3 slope, inout mat3 turn) {
+// The slopes of a place are rounded and do not quite add up to nothing, so they are taken only of what differs from the shift
+// of all of him.
+vec3 bend(int bone, float share, vec3 slope, vec3 shift, inout mat3 turn) {
   vec3 grows = vec3(0.0);
   mat4 move = bone == 0 ? stillMove(position, grows) : getBoneMatrix(float(bone));
   vec3 slid = (move * vec4(position, 1.0)).xyz - position;
-  turn += mat3(move) * share + outerProduct(slid, slope) + outerProduct(grows, vec3(0.0, share, 0.0));
+  turn += mat3(move) * share + outerProduct(slid - shift, slope) + outerProduct(grows, vec3(0.0, share, 0.0));
   return slid * share;
 }
 #endif
@@ -75,11 +77,11 @@ void main() {
   vRestNormal = vNormal;
   #else
   mat3 turn = mat3(0.0);
-  vec3 at = position;
-  at += bend(int(skinIndex.x), skinWeight.x, _slope0, turn);
-  at += bend(int(skinIndex.y), skinWeight.y, _slope1, turn);
-  at += bend(int(skinIndex.z), skinWeight.z, _slope2, turn);
-  at += bend(int(skinIndex.w), skinWeight.w, _slope3, turn);
+  vec3 at = position, grows, shift = uBends ? (stillMove(position, grows) * vec4(position, 1.0)).xyz - position : vec3(0.0);
+  at += bend(int(skinIndex.x), skinWeight.x, _slope0, shift, turn);
+  at += bend(int(skinIndex.y), skinWeight.y, _slope1, shift, turn);
+  at += bend(int(skinIndex.z), skinWeight.z, _slope2, shift, turn);
+  at += bend(int(skinIndex.w), skinWeight.w, _slope3, shift, turn);
   vNormal = normalize(normal.x * cross(turn[1], turn[2]) + normal.y * cross(turn[2], turn[0]) + normal.z * cross(turn[0], turn[1]));
   vRestNormal = normal;
   #if defined(SNOW) && !defined(BARE)
@@ -300,13 +302,13 @@ vec3 snowed(vec3 light) {
   vec3 up = normalize(vNormal);
   float deep = snowHere(vRestAt, up);
   if (deep < 0.01) return light;
-  float coarse = lumps(vRestAt * 70.0), fine = lumps(vRestAt * 330.0), high = 0.60 * fine + 0.35 * coarse;
+  float coarse = lumps(vRestAt * 70.0), fine = lumps(vRestAt * 330.0), high = 0.34 * lumps(vRestAt * 950.0) + 0.30 * fine + 0.31 * coarse;
   vec3 n = normalize(up + vec3(0.0, 0.2, 0.0) + 0.9 * (vec3(lumps(vRestAt * 150.0 + 3.1), coarse, fine) - 0.5));
   vec3 soft = keyOn(n) * mix(keyed, 1.0, 0.15) + othersOn(n) * mix(open, 1.0, 0.35);
   #ifdef PARTY
   soft += beamsOn(n) * mix(open, 1.0, 0.35);
   #endif
-  return mix(light, soft * vec3(0.90, 0.93, 0.97), smoothstep(high, high + 0.2, 1.1 * sqrt(deep)));
+  return mix(light, soft * vec3(0.90, 0.93, 0.97), smoothstep(high - 0.16, high + 0.34, 1.1 * sqrt(deep)));
 }
 #endif
 `;

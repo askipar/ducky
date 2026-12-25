@@ -4,7 +4,8 @@
 //
 // Only name is needed. start is called when the toy is turned on, stop when it is turned off, update once a frame in
 // between, with the seconds since the last one and how many of them went by for him, which are fewer in slow motion; and
-// boink(hard, speed), slap(speed), jiggle() and laugh() when he does those. heading says under which heading of the tray it
+// boink(hard, speed), slap(speed), jiggle() and laugh() when he does those. leave is for a toy that does not go from one
+// picture to the next: stop waits for what it promises, a second and a half at most. heading says under which heading of the tray it
 // stands. group makes toys take turns: turning one on turns the others of its group off. always starts it with the page.
 // stage is what main.js hands to every toy: scene, camera, renderer, model, parts, pictures, studio, and prepare(object), a
 // promise that an object of the toy's own can then be shown without a hitch. A toy that throws is turned off and the rest of
@@ -16,7 +17,8 @@
 //
 // Whatever a toy borrows from the page, such as gravity, wind or the camera, it takes in its own name. When it is turned
 // off all that is given back for it, whether its stop thought of it or not.
-const toys = new Map(), running = new Set(), started = new Set(), waiting = new Set(), listeners = [], returns = [], hearers = [];
+const toys = new Map(), running = new Set(), started = new Set(), waiting = new Set(), leaving = new Map(), broken = new Set(), listeners = [], returns = [], hearers = [];
+const LEAVE_MS = 1500;
 let stage = null, alone = null;
 
 const changed = () => listeners.forEach((fn) => fn());
@@ -50,6 +52,7 @@ export function onTell(fn) {
 
 function putAway(toy) {
   waiting.delete(toy);
+  leaving.delete(toy);
   if (alone === toy) resumeOthers(toy.name);
   if (started.delete(toy)) call(toy, "stop");
   for (const fn of returns) fn(toy.name);
@@ -57,6 +60,7 @@ function putAway(toy) {
 
 function giveUp(toy, error) {
   console.error(`${toy.name} was turned off:`, error);
+  broken.add(toy);
   running.delete(toy);
   putAway(toy);
   changed();
@@ -65,9 +69,9 @@ function giveUp(toy, error) {
 // Calls one of a toy's functions, if it has it. What it promises may fail later on.
 function call(toy, what, ...rest) {
   try {
-    toy[what]?.(...rest)?.catch?.((error) => giveUp(toy, error));
+    return toy[what]?.(...rest)?.catch?.((error) => giveUp(toy, error));
   } catch (error) {
-    giveUp(toy, error);
+    return giveUp(toy, error);
   }
 }
 
@@ -87,9 +91,12 @@ export function guard(by, fn) {
   };
 }
 
+// Promises true once the toy is there, false if it could not come, and nothing if it was turned off meanwhile.
 export async function turnOn(name) {
   const toy = toys.get(name);
-  if (!toy || !stage || running.has(toy)) return;
+  if (!toy || !stage || running.has(toy)) return undefined;
+  if (leaving.has(toy)) putAway(toy);
+  broken.delete(toy);
   if (toy.group) for (const other of [...running]) if (other.group === toy.group) turnOff(other.name);
   running.add(toy);
   changed();
@@ -100,18 +107,29 @@ export async function turnOn(name) {
       giveUp(toy, error);
     }
     // it may have been turned off while it was on its way, and on again
-    if (!running.has(toy) || started.has(toy)) return;
+    if (!running.has(toy) || started.has(toy)) return !broken.has(toy) && undefined;
   }
   started.add(toy);
-  call(toy, "start", stage);
+  const ready = call(toy, "start", stage);
   if (alone && alone !== toy && started.has(toy)) wait(toy);
+  await ready;
+  return !broken.has(toy) && (running.has(toy) || undefined);
 }
 
 export function turnOff(name) {
   const toy = toys.get(name);
   if (!running.delete(toy)) return;
-  putAway(toy);
+  if (toy.leave && started.has(toy) && !waiting.has(toy)) letLeave(toy);
+  else putAway(toy);
   changed();
+}
+
+// It is told everything until it is gone.
+async function letLeave(toy) {
+  const mine = Symbol(toy.name);
+  leaving.set(toy, mine);
+  await Promise.race([call(toy, "leave"), new Promise((done) => setTimeout(done, LEAVE_MS))]);
+  if (leaving.get(toy) === mine) putAway(toy);
 }
 
 export function toggle(name) {
@@ -128,6 +146,7 @@ function wait(toy) {
 // all until resume(). Both are optional.
 export function pauseOthers(name) {
   alone = toys.get(name) ?? null;
+  for (const toy of [...leaving.keys()]) putAway(toy);
   for (const toy of [...started]) if (alone && toy !== alone && !waiting.has(toy)) wait(toy);
 }
 
