@@ -109,6 +109,10 @@ const focus = new THREE.Vector2(), focusGoal = new THREE.Vector2(), aim = new TH
 // whether spare room goes over his hat, which it does not for a toy, so that what it asks for is in the middle.
 const glides = [new Glide(), new Glide(), new Glide(), new Glide(), new Glide(1)];
 let borrower = null, away = false;
+// How much of the window's foot the controls of a toy take up, CSS pixels, and how much of it over his hat is the page's.
+const HEAD_PX = 44, foot = new Glide();
+// How far he is raised by that, metres.
+export let raised = 0;
 
 const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
 
@@ -117,8 +121,11 @@ const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
 function frame() {
   const w = innerWidth, h = innerHeight, wide = tangent(), [across, tall] = shot.fit, { target } = shot;
   const aspect = w / h, d = Math.max(tall / 2 / wide, across / 2 / (wide * aspect));
-  // a window taller than he needs has its spare room over his hat, so that his legs run on to its lower edge
-  lift = lifted * Math.max(0, d * wide - tall / 2) / zoom;
+  // a window taller than he needs has its spare room over his hat, so that his legs run on to its lower edge; for the
+  // controls of a toy he makes way as far as that room goes, or they would lie across his shorts like a censor's bar
+  const spare = Math.max(0, d * wide - tall / 2), step1 = 2 * d * wide / h;
+  raised = lifted * THREE.MathUtils.clamp(foot.at * step1, 0, Math.max(0, 2 * spare - HEAD_PX * step1)) / zoom;
+  lift = lifted * spare / zoom - raised;
   metresPerPixel = 2 * d * wide / h / zoom;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(wide / zoom));
   camera.aspect = aspect;
@@ -161,11 +168,17 @@ export function zoomTo(factor, x, y) {
   frame();
 }
 
+// He stands on something that takes up so many CSS pixels at the foot of the window.
+export function standOver(pixels) {
+  foot.to(pixels, STILL ? 0 : 0.7);
+}
+
 export function easeZoom(dt) {
   lean.lerp(leanGoal, Math.min(1, dt * LEAN_EASE));
   dim(dt);
-  if (away) follow(dt);
-  else if (Math.abs(zoomGoal - zoom) > 1e-4 || focus.distanceToSquared(focusGoal) >= 1e-9) {
+  const makesWay = foot.step(dt);
+  if (away) follow(dt, makesWay);
+  else if (makesWay || Math.abs(zoomGoal - zoom) > 1e-4 || focus.distanceToSquared(focusGoal) >= 1e-9) {
     const ease = Math.min(1, dt * ZOOM_EASE);
     zoom += (zoomGoal - zoom) * ease;
     focus.lerp(focusGoal, ease);
@@ -198,7 +211,7 @@ function giveBack(seconds = 0.9) {
   aimAt([focusGoal.x, focusGoal.y, Math.log(zoomGoal), 0, 1], seconds);
 }
 
-function follow(dt) {
+function follow(dt, makesWay) {
   const moving = glides.map((glide) => glide.step(dt)).includes(true);
   focus.set(glides[0].at, glides[1].at);
   zoom = Math.exp(glides[2].at);
@@ -209,7 +222,7 @@ function follow(dt) {
     focus.copy(focusGoal);
     zoom = zoomGoal;
   }
-  if (moving || !away) frame();
+  if (moving || makesWay || !away) frame();
 }
 onReturn((by) => borrower === by && giveBack());
 

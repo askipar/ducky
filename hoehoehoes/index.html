@@ -126,7 +126,7 @@
   @media (max-width: 21em) { #offer svg { display: none; } }
   @media (orientation: portrait) and (max-height: 41em) { :root { --bottom: max(0.5rem, env(safe-area-inset-bottom)); --row: 3rem; } #stack { gap: 0.25rem; } }
   /* a phone whose browser shows everything larger: the big button gets a row of its own */
-  @media (orientation: portrait) and (max-width: 280px) { :root { --row: 44px; } footer { grid-template: "ho ho" auto "tricks zoom" auto / 1fr auto; } #ho { justify-self: center; } }
+  @media (orientation: portrait) and (max-width: 280px) { :root { --row: 44px; } footer { grid-template: "ho ho" auto "tricks zoom" auto / 1fr auto; } #ho { justify-self: center; } #full { display: none; } }
   @media (orientation: landscape) {
     :root { --lead: 13.75rem; }
     footer { grid-template: "lead zoom" auto / 1fr auto; align-items: end; }
