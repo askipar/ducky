@@ -24,6 +24,8 @@ const LIP = [0, 0.292, 0.185], ON = 0.042, EYES = [0, 0.37, 0.05];
 // Seconds after the globe is put down: he looks up; he is cold; the flake sets off; and it lands. The music starts and ends with it.
 const LOOKS = 0.9, SHIVERS = 3.1, COMES = 4.6, LANDS = 10.2, MUSIC = 0.7;
 const TURNS = ["delight", "sneeze", "blow"];
+// How much of the globe's rolling he goes along with for whoever asked for less motion.
+const still = matchMedia("(prefers-reduced-motion: reduce)"), CALMER = 0.3;
 // While another toy is on all of him has to be seen, and nobody goes near his face for a flake.
 const alone = (by) => !allToys().some(({ name, always }) => !always && name !== by && isOn(name));
 
@@ -33,12 +35,12 @@ export class Acting {
     const { is } = this;
     let last = 0;
     pose(this.by, (t, to) => {
-      const dt = min(0.05, max(0, t - last)), ease = 1 - exp(-this.quick * dt), { aim, held } = this;
+      const dt = min(0.05, max(0, t - last)), ease = 1 - exp(-this.quick * dt), { aim, held } = this, over = (still.matches ? CALMER : 1) * held.roll;
       last = t;
       for (const name of ["nod", "look", "cock", "bow", "rise", "sway", "shimmy", "tilt"]) to[name] = is[name] = (is[name] ?? 0) + ((aim[name] ?? 0) - (is[name] ?? 0)) * ease;
       // he keeps his balance, he shivers, and he sways his shoulders when he is happy
-      to.lean = 0.5 * held.roll;
-      to.cock += 0.8 * held.roll;
+      to.lean = 0.5 * over;
+      to.cock += 0.8 * over;
       to.shimmy += this.cold * 0.030 * sin(2 * PI * 9.5 * t) + this.dance * 0.13 * sin(2 * PI * 1.9 * t);
       to.tilt = is.tilt + this.cold * 0.012 * sin(2 * PI * 9.5 * t + 1) + this.dance * 0.05 * cos(2 * PI * 1.9 * t);
     }, 0.6);

@@ -138,6 +138,8 @@ void main() {
   #endif
   #ifdef OWN_RIMS
   vRims = _rims;
+  // the folds beside his chest turn towards the lamps behind him when it is pulled about, and would shine white there
+  vRims *= 1.0 - smoothstep(0.12, 0.15, abs(position.x)) * smoothstep(0.26, 0.23, abs(position.x)) * smoothstep(0.00, 0.03, position.y) * smoothstep(0.17, 0.14, position.y) * step(0.09, position.z);
   #endif
   gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
 }`;
@@ -400,8 +402,11 @@ const SKIN = `
 #define THROUGH vec3(0.70, 0.12, 0.05)
 #define BLEEDS (vec3(1.11, 1.02, 1.06) + vec3(0.38, 0.13, 0.04) * detail.g)
 #define DOWN 0.10
+#define NECK vec3(0.0, 0.205, 0.12)
+#define NECK_SIZE vec3(0.155, 0.09, 0.10)
+#define UNDER_CHIN 0.5
 uniform sampler2D uColor, uNormal, uDetail, uLight, uPores;
-uniform float uLightScale;
+uniform float uLightScale, uBareNeck;
 
 // Creases and pores finer than his own pictures hold, for close up: which way they face, and how open they are. Two layers
 // at an angle, the second larger, so that nobody sees it repeat.
@@ -440,7 +445,12 @@ void main() {
   detail.r *= 1.0 - 0.42 * wet;
   #endif
   baked *= baked * uLightScale;
-  vec3 soft = softLight(baked, keyOn(before), othersOn(before), mix(keyOn(wide), keyOn(matt), SHARP), mix(othersOn(wide), othersOn(matt), SHARP));
+  vec3 keyNow = mix(keyOn(wide), keyOn(matt), SHARP), othersNow = mix(othersOn(wide), othersOn(matt), SHARP);
+  vec3 soft = softLight(baked, keyOn(before), othersOn(before), keyNow, othersNow);
+  // under his beard it was dark when the light was baked: with the beard off it his neck gets what a chin lets through
+  float bare = uBareNeck * smoothstep(1.0, 0.5, length((vRestAt - NECK) / NECK_SIZE)) * UNDER_CHIN;
+  soft = max(soft, (keyNow * keyed + othersNow) * bare);
+  open = max(open, bare);
   #ifdef PARTY
   lookAtBeams();
   soft += mix(beamsOn(wide), beamsOn(matt), SHARP) * open;

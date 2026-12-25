@@ -35,7 +35,7 @@ const vector = () => new THREE.Vector3();
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 // What he says when it is over and he stands there again as if nothing had happened.
-const REMARKS = ["Merci. I had just combed it.", "Oh la la. A light breeze.", "My neighbour does this. Sundays, seven o'clock.", "The hat lives there now.", "And the gutters, s'il vous plaît?",
+const REMARKS = ["Merci. I had just combed it.", "Oh là là. A light breeze.", "My neighbour does this. Sundays, seven o'clock.", "The hat lives there now.", "And the gutters, s'il vous plaît?",
                  "Fine, gusting to ridiculous.", "You missed a leaf.", "Not a leaf on me. Again?"];
 
 // ---- where he is: how far out the front of him comes at each place, metres, so that the jet knows where it meets him

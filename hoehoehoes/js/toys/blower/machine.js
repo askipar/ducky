@@ -98,7 +98,7 @@ void main() {
   for (int i = 0; i < LAMPS; i++) {
     float gets = min(1.0, 1.5 * open) * (i < 2 ? 1.0 : vPast[i - 2]);
     soft += uLampGlow[i] * (gathered(vFlow[i], n) * gets);
-    #if LEVEL == 2
+    #ifdef PLAIN
     shine += ballShine(i, vAt, n, v, alpha, f0) * (gets * open);
     #else
     shine += lampShine(i, vAt, n, v, alpha, f0) * (gets * open);
@@ -130,7 +130,7 @@ export async function buildMachine(level) {
     geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     geometry.setAttribute("tank", new THREE.BufferAttribute(tank, 1));
     geometry.setIndex(new THREE.BufferAttribute(index.subarray(from, from + count), 1));
-    const material = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: { LEVEL: level }, uniforms: { ...about, uBlur: { value: 0 } } });
+    const material = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: level === 2 ? { PLAIN: "" } : {}, uniforms: { ...about, uBlur: { value: 0 } } });
     const part = parts[name] = new THREE.Mesh(geometry, material);
     part.position.fromArray(at);
     // the arrays are shared, so what is in them is more than what is seen

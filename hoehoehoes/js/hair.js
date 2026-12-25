@@ -24,6 +24,7 @@ import { STRANDS_ACROSS, comb, unpack } from "./comb.js";
 import { knows } from "./extras.js";
 import { PARTY_CODE, party } from "./party.js";
 import { bends, drawn, shareAt } from "./poses.js";
+import { shade } from "./shade.js";
 import { SNOW_CODE, snowy } from "./snow.js";
 import { EXPOSURE, OFF, house, lens, pixel, strands } from "./stage.js";
 import { extra, winds } from "./world.js";
@@ -44,6 +45,9 @@ const KINDS = {
 const BATCH = 16, FINE = 0.00060, FINE_BEARD = 0.00090;
 const PATCHES_ACROSS = 128, TEXELS = 6;
 const MAX_STEP = 1 / 30, STILL = 1e-5;
+// The beard hangs in front of his neck this far to either side, and that is bare when its ends have gone so far aside or up,
+// metres: further than when he laughs or somebody pulls at it.
+const NECK_WIDE = 0.06, BARES = [0.10, 0.26], { smoothstep } = THREE.MathUtils;
 
 // For records of him: how far the ends of the hair lag behind, three numbers to a patch. watcher(lag) is called once a picture
 // with all of them; while `shown` holds such a list, that is what the hair does.
@@ -367,6 +371,11 @@ class Patches {
     this.speed = new Float32Array(3 * n);
     this.before = new Float32Array(3 * n);
     this.started = false;
+    if (part.name !== "beard") return;
+    // what hangs in front of his neck, and how far its ends are from there, all of them together
+    this.hangs = Array.from({ length: n }, (_, i) => 3 * (n * (this.stations - 1) + i)).map((at) => Math.abs(this.middle[at]) < NECK_WIDE);
+    this.many = this.hangs.filter(Boolean).length;
+    this.off = 0;
   }
 
   update(dt, eye) {
@@ -450,6 +459,9 @@ class Patches {
     }
     this.started = true;
     this.texture.needsUpdate = true;
+    if (!this.hangs) return;
+    shade.uBareNeck.value = smoothstep(this.off / this.many, ...BARES);
+    this.off = 0;
   }
 
   // Where every patch is at rest and which way it faces, as the shaders want to know for snow and party lights.
@@ -502,6 +514,9 @@ class Patches {
     out[to] = tip[at] - x;
     out[to + 1] = tip[at + 1] - y;
     out[to + 2] = tip[at + 2] - z;
+    if (!this.hangs?.[i]) return;
+    const { middle, n, stations } = this, end = 3 * (n * (stations - 1) + i);
+    this.off += Math.hypot(tip[at] - middle[end], Math.max(tip[at + 1] - middle[end + 1], 0));
   }
 }
 

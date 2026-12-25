@@ -18,11 +18,12 @@ const OFF_SURFACE = 0.010;
 const BELL = 0.0086, WIRE = 0.0010;
 
 // The pictures, what takes a place to its spot in them, and how wide the lamp's edges blur there for each metre between a
-// place and what shades it; the middles of bells and rings with their radius, and the way through each ring.
+// place and what shades it; the middles of bells and rings with their radius, and the way through each ring. Then how far his
+// beard is off his neck, 0 to 1, which hair.js knows: the beard is not in the pictures, only in the baked light.
 export const shade = {
   uShade: { value: null }, uShadeRest: { value: null }, uShadeFrom: { value: new THREE.Matrix4() }, uShadeWide: { value: new THREE.Vector2() },
   uBells: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uRings: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-  uThrough: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)] },
+  uThrough: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)] }, uBareNeck: { value: 0 },
 };
 const eye = new THREE.PerspectiveCamera(), hung = [];
 let now = null, rest = null, size = 0, restDrawn = false, busy = false;

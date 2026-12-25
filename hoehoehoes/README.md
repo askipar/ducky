@@ -15,8 +15,8 @@ From the root of the repository:
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000/hoehoehoes/. The three counters stay at nought, because the shared totals need the Worker.
-With `npx wrangler dev` you get those as well, with totals of their own.
+Then open http://localhost:8000/hoehoehoes/. The three counters start at nought there and count only what you do, because the shared
+totals need the Worker. With `npx wrangler dev --local-protocol https` you get those as well, with totals of their own.
 
 ## Switches in the address
 

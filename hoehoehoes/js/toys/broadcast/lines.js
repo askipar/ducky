@@ -69,7 +69,7 @@ export const HIT = [
   ["", "c Yep."],
   ["", "b Off it goes. No turning back."],
   ["", "c Lovely ripple on that."],
-  ["", "b He says 'oh la la'.", "c French for 'timber'."],
+  ["", "b He says 'oh là là'.", "c French for 'timber'."],
   ["", "c Magnifique, as they say in the trade."],
   ["", "c That's what I'd have done."],
   ["", "b The beard has just found out."],

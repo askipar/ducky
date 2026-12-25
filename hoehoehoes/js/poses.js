@@ -216,6 +216,8 @@ export function poseNow(part, out, at = 0) {
   for (let k = 0; k < COUNT; k++) out[at + k] = was[k] + part * (is[k] - was[k]);
 }
 export const POSE_NUMBERS = COUNT;
+// Whether his hat is up or askew in such numbers.
+export const hatIsUp = (numbers, at = 0) => ["hatRise", "hatTilt", "hatTip"].some((name) => Math.abs(numbers[at + NAMES.indexOf(name)]) > 0.004);
 
 // Works `drawn` out for such numbers. Returns whether he is posed at all.
 export function draw(numbers) {

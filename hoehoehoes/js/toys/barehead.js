@@ -31,10 +31,9 @@ export function bareHead(by, stage) {
   return head.ready;
 }
 
+// The last toy may go while the hat is still up: look() puts all this away once it has come down.
 onReturn((by) => {
-  if (!users.delete(by) || users.size) return;
-  head.away();
-  head = null;
+  users.delete(by);
 });
 
 class Head {
@@ -67,7 +66,12 @@ class Head {
   }
 
   look() {
-    const on = this.made && this.raised() > UP;
+    const up = this.raised() > UP, on = this.made && up;
+    if (!up && !users.size) {
+      this.away();
+      head = null;
+      return;
+    }
     this.pate.dress();
     if (this.fur) this.fur.visible = !on;
     for (const brim of this.brims) {
@@ -368,6 +372,12 @@ class Hair {
     if (this.gone) return;
     this.all = all;
     this.plant(skull);
+    // each is packed once, and thin() only puts them in a row: all of them in one go would be a jerk
+    for (let n = 0; n < all.length; n++) {
+      if (n % PIECE === 0) await new Promise((done) => setTimeout(done, 0));
+      if (this.gone) return;
+      this.pack(all[n], all[n].stops = new Uint32Array(4 * STOPS), 0, all[n].numbers = new Uint32Array(4), 0);
+    }
     strands.listeners.push(this.thin);
     this.thin(strands.share);
   }
@@ -418,10 +428,13 @@ class Hair {
       const all = locks.get(lock) ?? [0, 0];
       locks.set(lock, [all[0] + depth, all[1] + 1]);
     }
-    const order = ({ lock, depth }) => 0.75 * locks.get(lock)[0] / locks.get(lock)[1] + 0.25 * depth;
-    some.sort((a, b) => order(a) - order(b));
+    for (const hair of some) hair.order = 0.75 * locks.get(hair.lock)[0] / locks.get(hair.lock)[1] + 0.25 * hair.depth;
+    some.sort((a, b) => a.order - b.order);
     const stops = new Uint32Array(4 * width * Math.ceil(count / across)), hairs = new Uint32Array(4 * STRANDS_ACROSS * Math.ceil(count / STRANDS_ACROSS));
-    some.forEach((hair, n) => this.pack(hair, stops, 4 * (Math.floor(n / across) * width + (n % across) * STOPS), hairs, 4 * n));
+    some.forEach((hair, n) => {
+      stops.set(hair.stops, 4 * (Math.floor(n / across) * width + (n % across) * STOPS));
+      hairs.set(hair.numbers, 4 * n);
+    });
     uniforms.uStops.value = texture(stops, width, true);
     uniforms.uHairs.value = texture(hairs, STRANDS_ACROSS, true);
     uniforms.uCount.value = count;

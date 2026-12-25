@@ -88,6 +88,8 @@ export async function start({ parts, prepare }) {
   const mine = globe = { shown: 0, jolts: 0, quiet: 0, wild: 0, loose: {}, heldUp: 0, hops: [], bubble: [0, 0], ready: false }, wanted = () => globe === mine;
   const [glass] = await Promise.all([openGlass(BY, wanted), atLeisure(workOut(mine, parts), wanted)]);
   if (!wanted()) return void glass?.close();
+  // a replay may be on the stage: then nobody tells the globe to come, and nothing of it is to be seen
+  fade(0);
   const { level, him, flow } = mine, flakes = new Flakes(FLAKES[level], { flow, him, middle, radius, ground }), snow = snowOn(BY), box = new Box(BY), held = new Held(clonk);
   // before the shot, which leaves room for it
   dock(BY, holdButton({ label: "Hold to shake", icon: "snowglobe", key: "s", onHold: (on) => held.shake(on) }));
@@ -241,7 +243,8 @@ function go(his) {
   for (let left = his; left > 1e-6; left -= 1 / 120) held.step(min(left, 1 / 120));
   // his laughing makes it hop, which is no storm
   const byHand = held.had || (held.up && globe.hops.length === 0), [gx, gy] = [held.vx - wasX, held.vy - wasY];
-  if (byHand) nudge(null, -FEELS * gx, -FEELS * gy, 0, hands.fingers.size ? "" : BY);
+  const feels = still.matches ? CALMER * FEELS : FEELS;
+  if (byHand) nudge(null, -feels * gx, -feels * gy, 0, hands.fingers.size ? "" : BY);
   for (const hop of globe.hops) if (now() > hop.at) held.hop(hop.speed);
   globe.hops = globe.hops.filter((hop) => now() <= hop.at);
   const thrown = [drive.x, drive.y, drive.z];

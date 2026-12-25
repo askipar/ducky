@@ -8,10 +8,11 @@
 //
 // Tunes and words are so old that they belong to everybody. The arrangements were written for him.
 import { frame, now } from "../clock.js";
+import { say } from "../hud.js";
 import { borrowHands, under } from "../input.js";
 import { TAU } from "../signal.js";
 import { mixer, onSound, play, prepare } from "../sound.js";
-import { chaseLights, houseLight, quality } from "../stage.js";
+import { chaseLights, houseLight, metresPerPixel, onScreen, quality } from "../stage.js";
 import { bareHead } from "./barehead.js";
 import { AHEAD, asked, busy, calm, CODES, hit, isReady, LADDER, overShorts, Player, readyBand, SPOTS, spotAt, subtitle, tone } from "./instrument.js";
 import { chip, choices, dock } from "./tray.js";
@@ -649,7 +650,7 @@ function hands(what, e) {
   Object.assign(hand, { x: e.clientX, y: e.clientY });
   if (!hand.leads) {
     if (hypot(hand.x - hand.fromX, hand.y - hand.fromY) < START_PX) return false;
-    Object.assign(hand, { leads: true, gave: -Infinity, every: null, next: null, stuck: null, strain: 0, trail: [], tip: { x: hand.x, y: hand.y - STICK_PX, vx: 0, vy: 0 } });
+    Object.assign(hand, { leads: true, gave: -Infinity, every: null, next: null, stuck: null, strain: 0, trail: [], tip: { x: hand.x, y: heldAt(hand).y - STICK_PX, vx: 0, vy: 0 } });
   }
   const across = hand.across(hand.x, hand.y), downward = hand.downward(hand.y, hand.x);
   // the lowest point of a movement up and down or round and round, and both ends of one from side to side
@@ -710,6 +711,13 @@ function wait(at) {
 }
 
 // ---- the baton
+
+// Where it is held: at the hand, but over the middle of him never lower than his belt, or it would stand up in front of his shorts.
+const BELT = { x: 0, y: -0.31, z: 0.3 }, HIPS = 0.25, belt = { set(x, y) { Object.assign(this, { x, y }); return this; } };
+function heldAt({ x, y }) {
+  onScreen(BELT, belt);
+  return { x, y: min(y, belt.y + 4 * max(0, abs(x - belt.x) - HIPS / metresPerPixel)) };
+}
 
 const STICK_PX = 104, WHIP = 34, TRAIL_S = 0.42, SPARKS_S = 0.45;
 // The trail is a ribbon of light with a bright middle: how far each of the two goes to either side, pixels, and how bright it is.
@@ -795,14 +803,14 @@ function drawBaton(dt) {
     canvas.hidden = true;
     return;
   }
-  const dots = min(2, devicePixelRatio), pen = canvas.getContext("2d"), { tip, trail } = hand;
+  const dots = min(2, devicePixelRatio), pen = canvas.getContext("2d"), { tip, trail } = hand, held = heldAt(hand);
   canvas.hidden = false;
   if (canvas.width !== round(innerWidth * dots) || canvas.height !== round(innerHeight * dots)) Object.assign(canvas, { width: round(innerWidth * dots), height: round(innerHeight * dots) });
   pen.setTransform(dots, 0, 0, dots, 0, 0);
   pen.clearRect(0, 0, innerWidth, innerHeight);
 
   // it points up and toward him, and its tip lags behind the hand like a whip
-  const aim = clamp(atan2(innerWidth / 2 - hand.x, hand.y - 0.2 * innerHeight), -0.8, 0.8), goalX = hand.x + STICK_PX * sin(aim), goalY = hand.y - STICK_PX * cos(aim);
+  const aim = clamp(atan2(innerWidth / 2 - held.x, held.y - 0.2 * innerHeight), -0.8, 0.8), goalX = held.x + STICK_PX * sin(aim), goalY = held.y - STICK_PX * cos(aim);
   for (let steps = max(1, round(dt * 240)), k = 0; k < steps; k++) {
     const h = dt / steps;
     tip.vx += (WHIP * WHIP * (goalX - tip.x) - 1.3 * WHIP * tip.vx) * h;
@@ -810,18 +818,18 @@ function drawBaton(dt) {
     tip.x += tip.vx * h;
     tip.y += tip.vy * h;
   }
-  const turned = atan2(tip.y - hand.y, tip.x - hand.x);
+  const turned = atan2(tip.y - held.y, tip.x - held.x);
 
   for (const one of trail) one.left -= dt / TRAIL_S;
   while (trail[0]?.left <= 0) trail.shift();
-  if (hand.leads) trail.push({ x: hand.x + STICK_PX * cos(turned), y: hand.y + STICK_PX * sin(turned), left: 1 });
+  if (hand.leads) trail.push({ x: held.x + STICK_PX * cos(turned), y: held.y + STICK_PX * sin(turned), left: 1 });
   pen.globalCompositeOperation = "lighter";
   if (quality < 3 && !calm.matches) drawTrail(pen, trail);
   drawSparks(pen, sparks, dt);
   state.sparks = sparks.filter(({ left }) => left > 0);
   pen.globalCompositeOperation = "source-over";
   pen.globalAlpha = state.baton;
-  drawStick(pen, hand, turned, dots);
+  drawStick(pen, held, turned, dots);
   pen.globalAlpha = 1;
 }
 
@@ -855,7 +863,7 @@ const STYLE = `
 @media (forced-colors: active) { .sung .now { color: Highlight; } .carols input[type="range"] { appearance: auto; } }
 `;
 // The names of the speeds, each up to which power of two times the usual one.
-const SPEEDS = [[-0.72, "Largo"], [-0.42, "Adagio"], [-0.12, "Andante"], [0.12, "Comme il faut"], [0.42, "Allegro"], [0.72, "Presto"], [Infinity, "Oh la la"]];
+const SPEEDS = [[-0.72, "Largo"], [-0.42, "Adagio"], [-0.12, "Andante"], [0.12, "Comme il faut"], [0.42, "Allegro"], [0.72, "Presto"], [Infinity, "Vite, vite !"]];
 
 function controls() {
   const whole = Object.assign(document.createElement("div"), { className: "carols" });
@@ -947,6 +955,8 @@ export function start(stage) {
   begin(asked.song || SONGS[0].name);
   asked.song = "";
   state.line = tell(HINT, 4);
+  // the strip is read out only while the tin is closed, and it is still open
+  if (state.line.inStrip) say(HINT);
   endSound = onSound((on) => {
     if (!on) return;
     readyBand("belly", "chest", "side", "bell", "cheek", "ho", "oo");

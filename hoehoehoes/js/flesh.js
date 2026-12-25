@@ -50,7 +50,7 @@ const FOLD = 0.105, FOLD_ROOM = 0.078, FOLD_GAP = 0.004, FOLD_HZ = 5.5, FOLD_LOS
 // this share of the way to the belt's edge before it lands. How it lands, how much of the blow throws it forward, how far
 // round a place the hips and thighs feel it, what share of it reaches them and not the bones, and how deep counts as landed.
 // The belt is known in SECTORS round its middle.
-const LAND = ["under", "handle"], LAND_ON = { hip: 1, thigh: 1, outside: 1, lap: 0.2 }, LAND_FELT = 0.5, OVERHANG = 0.075, FALL = 0.3, LEAST_FALL = 0.003, ABOVE = 0.065;
+const LAND = ["under", "handle"], LAND_ON = { hip: 1, thigh: 1, outside: 1, lap: 0.2 }, LAND_FELT = 0.5, OVERHANG = 0.11, FALL = 0.3, LEAST_FALL = 0.003, ABOVE = 0.065;
 const LAND_HZ = 4.2, LAND_LOSS = 0.30, LAND_OUT = 0.30, LAND_REACH = 0.07, LAND_DEEP = 0.004, SECTORS = 24;
 // The belt is tight: flesh within TIGHT metres of its middle line is held by it as well, and this fast.
 const TIGHT = 0.060, TIGHT_HZ = 2.4, BELT_HALF = 0.026;

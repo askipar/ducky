@@ -9,7 +9,7 @@
 //   - what would hold him in another shape, such as a round belly, is worked out once from his own springs.
 import { frame } from "../clock.js";
 import { Glide } from "../glide.js";
-import { drive, flesh, handsOff, mass, onStep, twitch } from "../physics.js";
+import { drive, feeling, flesh, handsOff, mass, onStep, twitch } from "../physics.js";
 import { pose } from "../poses.js";
 import { TAU, band, dice, dull, ease, fill, level } from "../signal.js";
 import { addSound, channel, duck, onSound, play, prepare } from "../sound.js";
@@ -388,10 +388,12 @@ function readSprings() {
   };
 }
 
+// Softer springs would let his belly go three times as far when he dances, and a leaf blower crumple it, so he feels less of both.
 function soften(slow) {
   if (slow === it.slow) return;
   it.slow = slow;
   const { was } = it, less = slow * slow;
+  feeling.much = Math.min(1, slow);
   was.free.forEach((free, i) => {
     if (!free) return;
     flesh.hold[i] = was.hold[i] * less;

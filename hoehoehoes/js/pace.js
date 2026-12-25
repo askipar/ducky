@@ -151,6 +151,8 @@ export async function keepPace() {
     if (quality < LOWEST_QUALITY) {
       if (await displaySlowed(fps)) continue;
       const to = lower(fps);
+      // what a replay costs him comes back after it, as after a toy
+      if (document.body.classList.contains("show")) before ??= quality;
       await reshade(shadingOf(to), () => lowerQuality(to));
     } else if (fps < HOPELESS) {
       if (on.length) sendOff();

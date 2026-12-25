@@ -2,12 +2,13 @@
 // sees him wind back, and then the same again in very slow motion: the camera goes in on the wave, the way his skin went is
 // drawn on the picture, a challenge says whether it crossed the line, and a strip of paper at the top has the numbers.
 //
-// For broadcast.js, the show around it, which is there or not. When an offer is made its ready() is called, and as a replay
-// begins its show(facts, timeline), if it has them:
+// For broadcast.js, the show around it, which is there or not. When an offer is made its ready(stage, bare) is called, and
+// as a replay begins its show(facts, timeline), if it has them:
 //
 //   facts      what describe() makes of an event of meter.js: { region, side, kind, g, speed, stretch, ripples, seconds, boinks, slaps,
 //              rings, record, best, past }. record is true when nothing on this visit was harder before; best is the g that
-//              was the hardest until then, or null for the first one; past is how far beyond the line it went, metres
+//              was the hardest until then, or null for the first one; past is how far beyond the line it went, metres; bare
+//              says whether his hat was off his head at some time in it
 //   timeline   .at        when things happen, in real seconds from the start of the show, all known from the beginning:
 //                         cut     the camera jumps in: an ident that covers the window has its fullest moment there. Until then he
 //                                 is seen winding back
@@ -31,7 +32,7 @@ import { frame, now as clock } from "../clock.js";
 import { seeThrough } from "../layers.js";
 import { REGIONS, onBig } from "../meter.js";
 import { flesh, strike, whereIs } from "../physics.js";
-import { BEND_CODE, bends, moveStill, pose, shareAt } from "../poses.js";
+import { BEND_CODE, POSE_NUMBERS, bends, hatIsUp, moveStill, pose, shareAt } from "../poses.js";
 import { clip, record, show } from "../recorder.js";
 import { TAU, band, dice, dull, ease, fill, level, wander } from "../signal.js";
 import { addSound, play, prepare } from "../sound.js";
@@ -74,9 +75,9 @@ function consider(event) {
   if (!piece) return;
   const notes = study(piece, event);
   last = { at: frame.to, kind: event.kind, region: event.region, speed: event.speed };
-  getReady();
-  const { region, side, past } = notes;
-  latest = [{ ...facts, region, side, past }, piece, notes];
+  const { region, side, past, bare } = notes;
+  getReady(bare);
+  latest = [{ ...facts, region, side, past, bare }, piece, notes];
   offerIt();
 }
 
@@ -84,12 +85,12 @@ function offerIt() {
   offer = chip("Watch that again", () => present(...latest), OFFER_S, BY);
 }
 
-function getReady() {
+function getReady(bare) {
   prepare("whoosh", "chime", "oof", "ooh", "replay_rewind", "replay_boom", "replay_clap", "replay_rise");
   // the show around it, if there is one by the time that it is wanted
   import("./broadcast.js").then((module) => {
     crew = module;
-    return module.ready?.(stage);
+    return module.ready?.(stage, bare);
   }).catch(() => {});
   cover ??= coverHim(stage);
 }
@@ -98,7 +99,7 @@ function getReady() {
 export function again() {
   if (showing) return;
   if (!latest) return caption("Give him a good wobble first, then watch it again.", { seconds: 5 });
-  getReady();
+  getReady(latest[0].bare);
   present(...latest);
 }
 
@@ -114,12 +115,14 @@ const regionOf = (name) => Object.keys(REGIONS).find((region) => [REGIONS[region
 // or struck, when to look closely, when it was fastest, when it had gone the farthest beyond its place, and when it was over.
 // turns: when he came back; axis: the way it went; past: how far beyond its place; wave: how fast it ran over him.
 // swing: how far it was on that way at each moment; rate: how fast, as a share of the top speed; fast, hard: how much of the top speed
-// and of the hardest jolt had been reached.
+// and of the hardest jolt had been reached. bare: whether his hat was up or askew.
 function study({ tapes: { body }, from: start, seconds }, event) {
   const n = Math.floor(seconds * HZ) + 1, wide = 3 * flesh.n, numbers = new Float64Array(body.wide), rows = new Float32Array(n * wide);
+  let bare = false;
   for (let k = 0; k < n; k++) {
     body.read(start + k / HZ, numbers);
     rows.set(numbers.subarray(0, wide), k * wide);
+    bare ||= hatIsUp(numbers, body.wide - 1 - POSE_NUMBERS);
   }
   const { place, names, out } = flesh, step = (time) => clamp(Math.round((time - start) * HZ), 1, n - 2);
   const go = (k, j, c) => (rows[(k + 1) * wide + j + c] - rows[(k - 1) * wide + j + c]) * HZ / 2;
@@ -170,7 +173,7 @@ function study({ tapes: { body }, from: start, seconds }, event) {
   hard.forEach((v, k) => { hard[k] = v / hardest; });
   return {
     // the skin nearest to a little before him, for the navel is deep
-    place: [x, y, z], skin: [x, y, z + 0.05], region: regionOf(name), side: /_([LR])/.exec(name)?.[1] ?? "", axis, swing, rate, fast, hard, past: swing[far], wave: clamp(met / Math.max(took, 1e-6), ...WAVE),
+    place: [x, y, z], skin: [x, y, z + 0.05], region: regionOf(name), side: /_([LR])/.exec(name)?.[1] ?? "", bare, axis, swing, rate, fast, hard, past: swing[far], wave: clamp(met / Math.max(took, 1e-6), ...WAVE),
     turns: event.ripples ? turns.slice(-event.ripples) : [], from: from / HZ, peak: peak / HZ, far: far / HZ, rest: seconds,
     hit: event.kind === "drop" ? from / HZ : Math.max(from, peak - 0.1 * HZ) / HZ,
   };

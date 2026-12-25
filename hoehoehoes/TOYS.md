@@ -1,6 +1,6 @@
 # What the page offers to toys
 
-A toy is one module, `site/js/toys/<name>.js`, with an entry in `site/js/toys/index.js`. It is loaded when it is first turned
+A toy is one module, `js/toys/<name>.js`, with an entry in `js/toys/index.js`. It is loaded when it is first turned
 on. The head of each module of the page says more than this page does. `by` is always the toy's own name, as in `index.js`.
 
 ```js
@@ -63,6 +63,8 @@ laugh("carols"); twitch(1, "carols"); bat("carols");                   // ho ho 
 
 SPOTS: `belly_high belly_low head beard bobble`, and `pec_ shoulder_ flank_ thigh_ cheek_ bell_` with `L` (his left) or `R`. After `at` a spot
 is fastest at 0.05 s and farthest at 0.11 s. `drive` is what a shaken or tilted phone does to all of him, m/s²: read it, never write it.
+A toy that softens the springs of `flesh`, as gravity does, also lowers `feeling.much`: how much of wind and of being moved about he feels.
+Otherwise two toys together crumple him.
 
 ## How he holds himself: `poses.js`
 

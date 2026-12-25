@@ -461,11 +461,14 @@ export const counts = () => sinceToy > TOY_S || sinceMoved < HAND_S;
 // Seconds since a visitor last had a hand on him or shook him.
 export const handsOff = () => sinceHand;
 
+// How much of being moved about and of the wind his flesh feels. Softer springs would let it go much too far, so whoever softens
+// them makes this less.
+export const feeling = { much: 1 };
 // When toys move all of him about, what is soft stays behind.
 const felt3 = new Float64Array(3);
 function lagBehind() {
   const { n, place, push, shares } = flesh;
-  for (let i = 0; i < n; i++) feel(place[3 * i], place[3 * i + 1], place[3 * i + 2], shares[2 * i], shares[2 * i + 1], push, 3 * i);
+  for (let i = 0; i < n; i++) feel(place[3 * i], place[3 * i + 1], place[3 * i + 2], shares[2 * i], shares[2 * i + 1], push, 3 * i, feeling.much);
   for (const r of riders) {
     if (r.bone.parent !== root) continue;
     const { rest: { x, y, z } } = r;
@@ -485,7 +488,7 @@ function feltAt(x, y, z, hips, chest) {
 }
 
 function blowOn(time) {
-  const { n, names, place, moved, out, push } = flesh;
+  const { n, names, place, moved, out, push } = flesh, feels = CATCHES.flesh * feeling.much ** 1.5;
   const blows = (x, y, z) => {
     gust.set(0, 0, 0);
     for (const blow of winds) blow(x, y, z, gust, time);
@@ -495,7 +498,7 @@ function blowOn(time) {
     if (COVERED.test(names[i])) continue;
     const { x, y, z } = blows(place[j] + moved[j], place[j + 1] + moved[j + 1], place[j + 2] + moved[j + 2]), hard = Math.hypot(x, y, z);
     if (hard < 0.01) continue;
-    const meets = Math.max(0, -(x * out[j] + y * out[j + 1] + z * out[j + 2]) / hard), share = CATCHES.flesh * (FACING + (1 - FACING) * meets);
+    const meets = Math.max(0, -(x * out[j] + y * out[j + 1] + z * out[j + 2]) / hard), share = feels * (FACING + (1 - FACING) * meets);
     push[j] += share * x;
     push[j + 1] += share * y;
     push[j + 2] += share * z;

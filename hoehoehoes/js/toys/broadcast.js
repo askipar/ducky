@@ -342,11 +342,17 @@ const ACTS = {
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let running = null, ribbon = null, stage = null, bared = false;
 
-export function ready(theStage) {
+export function ready(theStage, bare) {
   stage = theStage;
+  if (bare) bareIt();
   prepare("pop", "chime", "thump", "whoosh", "mmm", "replay_hall", "replay_applause");
   if (!still.matches) ribbon ??= new Ribbon(BY);
   return openJudges().then(() => {}, () => {});
+}
+
+function bareIt() {
+  if (!bared) bareHead(BY, stage);
+  bared = true;
 }
 
 export function show(facts, { at }) {
@@ -357,8 +363,7 @@ export function show(facts, { at }) {
   if (before.at(-1) === facts) before.pop();
   const script = scriptOf(facts, at), { cues } = script;
   before.push(facts);
-  if (script.lifts && !bared) bareHead(BY, stage);
-  bared ||= script.lifts;
+  if (script.lifts) bareIt();
   let next = 0, time = 0;
   const mine = running = {
     panel: new Panel(BY), strap: new Strap(), ribbon, line: null, hall: null, applause: null, lost: false,

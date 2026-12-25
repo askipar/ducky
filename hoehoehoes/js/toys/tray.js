@@ -251,7 +251,7 @@ async function point() {
   while (!body.classList.contains("played")) await wait(500);
   await wait(POINTS_MS);
   for (let read = 0; !opened && read < READ_MS; await wait(500)) {
-    if (offered || showing || document.hidden) continue;
+    if (offered || showing || document.hidden || !seen && !line.hidden) continue;
     const words = chip("Open the tin", openTin, 8, tricks.querySelector("svg").innerHTML);
     for (; offered === words && !opened; read += 500) await wait(500);
   }
@@ -367,6 +367,8 @@ addEventListener("resize", () => line.hidden || hug());
 let lines = 0, silence = 0, endless = null;
 export function caption(text, { who = "", seconds = reading(`${who} ${text}`) } = {}) {
   const mine = ++lines, first = line.hidden;
+  // while no controls are out both stand in the same place
+  if (!seen && !showing) offered?.drop();
   line.replaceChildren(...(who ? [make("b", "", { textContent: who }), " "] : []), text);
   if (who) line.style.setProperty("--voice", voiceOf(who));
   line.hidden = false;
