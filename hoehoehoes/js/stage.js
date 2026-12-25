@@ -225,8 +225,12 @@ function look({ x, y, zoom: near, side }, seconds = 1.2) {
          clamp(side ?? glides[3].goal, -ROUND, ROUND), 0], seconds);
 }
 
-// Those who asked their device for less motion get cuts.
-const aimAt = (goals, seconds) => goals.forEach((goal, k) => glides[k].to(goal, STILL ? 0 : seconds));
+// In no time at all it is a cut, and those who asked their device for less motion get nothing else.
+let cuts = false;
+function aimAt(goals, seconds) {
+  cuts ||= STILL || seconds === 0;
+  goals.forEach((goal, k) => (STILL || seconds === 0 ? Object.assign(glides[k], { at: goal, goal, speed: 0 }) : glides[k].to(goal, seconds)));
+}
 
 function giveBack(seconds = 0.9) {
   borrower = null;
@@ -244,7 +248,8 @@ function follow(dt, makesWay) {
     focus.copy(focusGoal);
     zoom = zoomGoal;
   }
-  if (moving || makesWay || !away) frame();
+  if (moving || makesWay || cuts || !away) frame();
+  cuts = false;
 }
 onReturn((by) => borrower === by && giveBack());
 
