@@ -1,8 +1,17 @@
 // The toys of the page, in the order of the tray. Each is a module beside this one that is loaded when it is first turned
-// on, and everything goes with everything. More are on their way.
+// on.
+//
+// Who goes with whom: Play him, Carols and Boogie take turns, because each of them makes the music. Everything else goes
+// with everything.
 import { register } from "../toys.js";
 import "./tray.js";
 
-register({ name: "snowglobe", label: "Snow globe", heading: "Weather", load: () => import("./snowglobe.js") });
-register({ name: "blower", label: "Leaf blower", heading: "Weather", load: () => import("./blower.js") });
-register({ name: "gravity", label: "Gravity", heading: "Weather", load: () => import("./gravity.js") });
+for (const [name, label, heading, more] of [
+  ["snowglobe", "Snow globe", "Weather"],
+  ["blower", "Leaf blower", "Weather"],
+  ["gravity", "Gravity", "Weather"],
+  ["slowmo", "Slow motion", "Wobble replay"],
+  ["instrument", "Play him", "One-man band", { group: "band" }],
+  ["carols", "Carols", "One-man band", { group: "band" }],
+  ["boogie", "Boogie", "One-man band", { group: "band" }],
+]) register({ name, label, heading, ...more, load: () => import(`./${name}.js`) });

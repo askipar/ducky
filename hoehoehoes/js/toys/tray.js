@@ -224,8 +224,12 @@ export function undock(name) {
   if (docked.delete(name)) showNewest();
 }
 
-// He stands on the strip where there is room for that over his hat; without it his shorts would be behind the strip.
-const makeWay = () => standOver(seen ? strip.offsetHeight + STRIP_GAP : 0);
+// He makes way for the strip, or it would be in front of his shorts. Its place without the animation that it comes in with.
+function makeWay() {
+  let top = 0;
+  for (let one = strip; one; one = one.offsetParent) top += one.offsetTop;
+  standOver(seen ? innerHeight - top + STRIP_GAP : 0);
+}
 addEventListener("resize", makeWay);
 
 function showNewest() {

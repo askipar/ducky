@@ -24,22 +24,23 @@ import { knows } from "./extras.js";
 import { PARTY_CODE, party } from "./party.js";
 import { bends, drawn, shareAt } from "./poses.js";
 import { SNOW_CODE, snowy } from "./snow.js";
-import { EXPOSURE, OFF, house, pixel, strands } from "./stage.js";
+import { EXPOSURE, OFF, house, lens, pixel, strands } from "./stage.js";
 import { extra, winds } from "./world.js";
 
 // How each part behaves. lift is how much nearer in depth it is drawn, in metres, so that skin which bulges up under it
 // does not come through. hz and damping are the spring that its ends hang on; ends is the length in metres that lags by
 // as much as the spring does. gloss is how wide the highlight is along the hair, clear how much of the light from
 // straight behind it goes on straight, dense whether other hairs lie behind a hair or the skin, white how much more light
-// goes round from hair to hair than the bake holds: measured against the path-traced photographs.
+// goes round from hair to hair than the bake holds: measured against the path-traced photographs. shut is what the bake
+// is taken to hold at least: where it says that nothing gets, white fur hands on light from hair to hair all the same.
 const KINDS = {
-  fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0, white: 1 },
-  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 1.9 },
-  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.3, dense: 1, white: 1.5 },
+  fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0, white: 1, shut: 0, rim: 1.7 },
+  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 1.9, shut: 0, rim: 0.6 },
+  trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.3, dense: 1, white: 2.1, shut: 0.02, rim: 1 },
 };
 // Strands to an instance: a graphics card is slow with thousands of tiny ones. Under FINE metres a pixel the curves are
-// drawn with twice as many pieces.
-const BATCH = 16, FINE = 0.00060;
+// drawn with twice as many pieces; those of the beard, which are long, from FINE_BEARD on.
+const BATCH = 16, FINE = 0.00060, FINE_BEARD = 0.00090;
 const PATCHES_ACROSS = 128, STRANDS_ACROSS = 1024, WIDEST = 4096, LONGEST_CODE = 12, TEXELS = 6;
 const MAX_STEP = 1 / 30, STILL = 1e-5;
 
@@ -243,7 +244,8 @@ precision highp int;
 uniform highp usampler2D uStops, uHairs;
 uniform highp sampler2D uPatches;
 uniform int uCount, uAcross, uStations, uPatchCount;
-uniform float uSpans, uReach, uStep, uRoot, uRadius, uWiden, uPixel, uLift, uEnds, uGloss, uClear, uDense, uWhite, uRoom, uFloor;
+uniform float uSpans, uReach, uStep, uRoot, uRadius, uWiden, uPixel, uLift, uEnds, uGloss, uClear, uDense, uWhite, uShut, uRim, uRoom, uFloor;
+uniform vec2 uLens;
 uniform vec3 uLampAt[LAMPS], uLampAim[LAMPS], uLampRight[LAMPS], uLampUp[LAMPS], uLampColor[LAMPS];
 uniform float uLight;
 varying vec4 vColor;
@@ -346,12 +348,12 @@ void main() {
   vec3 once = exp(-1.9 * slant * take), twice = exp(-3.6 * slant * take);
   float gloss2 = uGloss * uGloss;
   vec3 front = vec3(0.0), behind = vec3(0.0);
-  float open = uRoom * pow(room, slow) + uFloor;
+  float open = uRoom * pow(max(room, uShut), slow) + uFloor;
   for (int i = 0; i < LAMPS; i++) {
     vec3 to = uLampAt[i] - here;
     float far2 = dot(to, to);
     vec3 l = to * inversesqrt(far2), power = uLampColor[i] * max(-dot(l, uLampAim[i]), 0.0) / far2;
-    open += dot(power, LUMA) * 0.3183 * pow(near[i], slow);
+    open += dot(power, LUMA) * 0.3183 * pow(max(near[i], uShut), slow);
     float tl = dot(along, l), cl = sqrt(max(1.0 - tl * tl, 0.0)), x = tl + tv, c2 = max(cl * cv, 0.03);
     float a = dot(along, uLampRight[i]), b = dot(along, uLampUp[i]), wide2 = (a * a + b * b) / far2;
     float around = clamp((dot(l, eye) - tl * tv) / c2, -1.0, 1.0);
@@ -385,7 +387,7 @@ void main() {
   sent += beams * dot(light, LUMA) * uWhite * (0.073 + 0.06 * twice + 0.86 * (1.0 - uClear) * once);
   #endif
   vec3 back = mix(mix(SET, under.rgb * lag.w, smoothstep(0.0, 0.4, under.w)), sent / hides, uDense);
-  sent += behind + (clear - dot(clear, LUMA)) * back;
+  sent += behind * uRim + (clear - dot(clear, LUMA)) * back;
   #ifdef SNOW
   vec3 white = vec3(open * lag.w);
   #ifdef PARTY
@@ -398,7 +400,10 @@ void main() {
   back = mix(back, white, max(0.8 * frost, smoothstep(0.3, 0.7, snowHere(atRest(spot, 0) + root, facing))));
   #endif
 
-  // A ribbon that faces the camera, a pixel wider than the hair on either side. The canvas holds what the film shows, not
+  // What stands before or behind the plane in focus is blurred: the same hair, spread over more pixels.
+  float off = min(uLens.y * abs(here.z - uLens.x) / (max(cameraPosition.z - here.z, 1.0) * uPixel), 4.5), soft = sqrt(1.0 + 0.375 * off * off);
+
+  // A ribbon that faces the camera, a pixel wider than the hair on either side, or more where it is blurred. The canvas holds what the film shows, not
   // light, and hairs lie on it one over the other. So a hair gets the colour of a pile so deep that nothing shows behind
   // it, and the cover with which it takes as many hairs on the canvas as in the light to come most of the way there.
   float wide = 2.0 * size.z * uRadius * uWiden * mix(1.0, 0.25, s) / uPixel;
@@ -410,8 +415,9 @@ void main() {
   float gap = dot(bare - pile, LUMA), share = abs(gap) < 0.02 ? ${LEFT} : clamp(dot(most - pile, LUMA) / gap, 0.02, 0.98);
   float cover = 1.0 - pow(1.0 - hides * middle, log(share) / log(${LEFT}));
   vColor = vec4(pile * cover, cover) / middle;
-  vAcross = vec2(position.y * (0.5 * wide + 1.0), 0.5 * wide);
+  vAcross = vec2(position.y * (0.5 * wide + soft), 0.5 * wide);
   vec4 view = viewMatrix * vec4(here + normalize(cross(along, eye)) * vAcross.x * uPixel, 1.0);
+  vAcross /= soft;
   gl_Position = projectionMatrix * view;
   vec4 nearer = projectionMatrix * (view + vec4(0.0, 0.0, uLift, 0.0));
   gl_Position.z = nearer.z / nearer.w * gl_Position.w;
@@ -660,7 +666,7 @@ function grow(about, part, data, model, lamps) {
     uCount: { value: 0 }, uAcross: { value: 1 }, uStations: { value: part.stations }, uPatchCount: { value: part.patches },
     uSpans: { value: spans }, uReach: { value: 1 }, uStep: { value: part.step * (part.points - 1) }, uRoot: { value: part.root },
     uRadius: { value: part.radius }, uWiden: { value: 1 }, uLift: { value: kind.lift }, uEnds: { value: kind.ends },
-    uGloss: { value: kind.gloss }, uClear: { value: kind.clear }, uDense: { value: kind.dense }, uWhite: { value: kind.white }, uLight: { value: part.light },
+    uGloss: { value: kind.gloss }, uClear: { value: kind.clear }, uDense: { value: kind.dense }, uWhite: { value: kind.white }, uShut: { value: kind.shut }, uRim: { value: kind.rim }, uLens: lens, uLight: { value: part.light },
     uRoom: { value: about.room }, uFloor: { value: about.floor }, toneMappingExposure: { value: EXPOSURE }, ...house, ...party, ...snowy, uPlaces: { value: null },
   };
   const material = new THREE.ShaderMaterial({ name: "hair " + part.name, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms,
@@ -689,7 +695,7 @@ function grow(about, part, data, model, lamps) {
   };
   strands.listeners.push(thin);
   thin(strands.share);
-  return { mesh, patches, coarse, fine };
+  return { mesh, patches, coarse, fine, from: part.name === "beard" ? FINE_BEARD : FINE };
 }
 
 // hair is what files.js read, { data, about }, or null. Gives a group with one mesh to a part, which looks after itself:
@@ -704,9 +710,9 @@ export function hairFor(model, { hair } = {}) {
   const settle = (renderer, scene, camera) => {
     const now = performance.now(), dt = last ? Math.min((now - last) / 1000, MAX_STEP) * speed() : 0;
     last = now;
-    for (const { mesh, patches, coarse, fine } of parts) {
+    for (const { mesh, patches, coarse, fine, from } of parts) {
       patches.update(dt, camera.position);
-      mesh.geometry = pixel.value < FINE ? fine : coarse;
+      mesh.geometry = pixel.value < from ? fine : coarse;
     }
     if (!hairLag.watcher || hairLag.shown) return;
     all ??= new Float32Array(hairLag.count);

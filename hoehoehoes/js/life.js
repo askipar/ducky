@@ -12,10 +12,11 @@ import { HIS_OWN, isLed, pose } from "./poses.js";
 import { OFF, metresPerPixel, onScreen } from "./stage.js";
 import { isPlaying, onTell } from "./toys.js";
 
-// Weight on one foot, as shares of his most: how long he stays there, and how long the change takes, seconds.
-const STAYS = [7, 15], SHIFTS = 2.6;
+// Weight on one foot, as shares of his most: how long he stays there, and how long the change takes, seconds; and how far his
+// hips go over that foot, metres. The hip rises there and the shoulder over it drops, as it does in anybody at ease.
+const STAYS = [7, 15], SHIFTS = 3.0, HIP = 0.034;
 // With his weight on one foot his face turns a little away from it and his head leans the same way, radians.
-const EASY_LOOK = 0.055, EASY_COCK = 0.040;
+const EASY_LOOK = 0.11, EASY_COCK = 0.06;
 // Looking about: how long a glance lasts and how long it is until the next one, seconds. Mostly he looks straight ahead.
 const GLANCE = [1.4, 3.6], REST = [3, 8], AHEAD = 0.55;
 // He keeps his face turned to a mouse for so many seconds after it stopped, as if it were AWAY metres in front of FACE.
@@ -113,7 +114,7 @@ function stand(t, to) {
   // nobody stands quite still
   const slow = Math.sin(0.83 * t) + 0.6 * Math.sin(1.37 * t + 1), quick = Math.sin(2.9 * t) + 0.7 * Math.sin(4.3 * t + 2);
   const on = weight.at, free = share.at;
-  to.sway = 0.014 * on + 0.0012 * slow;
+  to.sway = HIP * on + 0.0012 * slow;
   to.lean = 0.005 * on + 0.0010 * quick;
   to.tilt = -0.012 * on;
   to.turn = 0.010 * on + 0.0030 * slow;
@@ -124,7 +125,7 @@ function stand(t, to) {
 }
 
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  if (!OFF.has("life")) pose(HIS_OWN, { sway: -0.014, lean: -0.005, tilt: 0.012, turn: -0.010, look: EASY_LOOK, cock: EASY_COCK + 0.012 }, 1.5);
+  if (!OFF.has("life")) pose(HIS_OWN, { sway: -HIP, lean: -0.005, tilt: 0.012, turn: -0.010, look: EASY_LOOK, cock: EASY_COCK + 0.012 }, 1.5);
 } else if (!OFF.has("life")) {
   pose(HIS_OWN, stand, 1.5);
   borrowHands(HIS_OWN, watch);

@@ -50,8 +50,9 @@ export const OFF = new Set((params.get("off") ?? "").split(",").filter(Boolean))
 
 // Blender's AgX with medium high contrast, which the photographs are developed with, fitted: greys come out within one
 // step of 255, skin, reds and gold within two or three. A mixing of the channels, a curve over the logarithm of the light
-// whose dark and light halves bend differently, and the mixing taken back. Then, as in the photographs, the light end is
-// lifted, so that white hair in the key light is white (LIFT in model/mooboink/studio.py), and EXPOSURE goes with it.
+// whose dark and light halves bend differently, and the mixing taken back. Then, as in the photographs, what is light in
+// all three channels is lifted, so that white hair in the key light is white and lit skin keeps its weight (LIFT in
+// model/mooboink/studio.py), and EXPOSURE goes with it.
 // uHouse is what toys add to the light on him, as a share of it: a material that does not have it stays as it is.
 const FILM = `uniform vec3 uHouse;
 vec3 CustomToneMapping(vec3 color) {
@@ -63,8 +64,8 @@ vec3 CustomToneMapping(vec3 color) {
   vec3 x = 0.170902 * stops / reach;
   vec3 tone = 0.484877 + reach * x / pow(1.0 + pow(max(abs(x), vec3(1e-6)), bend), 1.0 / bend);
   vec3 shown = BACK * pow(max(tone, vec3(0.0)), vec3(2.4));
-  float top = max(shown.r, max(shown.g, shown.b));
-  return clamp(shown * (1.0 + 0.30 * smoothstep(0.15, 0.60, top)), 0.0, 1.0);
+  float white = min(shown.r, min(shown.g, shown.b));
+  return clamp(shown * (1.0 + 0.30 * smoothstep(0.15, 0.60, white)), 0.0, 1.0);
 }`;
 export const EXPOSURE = 1.19;
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
@@ -99,6 +100,10 @@ export const beforeDrawing = new Set();
 // Metres per pixel at the figure, shared with the hair, which never draws a strand thinner than a pixel.
 export const pixel = { value: 0.001 };
 export let metresPerPixel = 0.001;
+// The lens: how far before his middle it is in focus, and how wide it is open, metres. The room is blurred as by one a little
+// wider (DISC in model/mooboink/room.py). Close up it closes, or most of what is in the picture would be soft.
+const FOCUS = 0.25, OPEN = 0.058;
+export const lens = { value: new THREE.Vector2(FOCUS, 0) };
 // For the shaders. fade: the heights in canvas pixels where the legs start to fade and are gone. view: the middle of
 // the canvas in pixels, metres per canvas pixel, and the height in metres of the middle; x of the middle is in sideways.
 export const fade = { value: new THREE.Vector2() };
@@ -109,25 +114,39 @@ const focus = new THREE.Vector2(), focusGoal = new THREE.Vector2(), aim = new TH
 // whether spare room goes over his hat, which it does not for a toy, so that what it asks for is in the middle.
 const glides = [new Glide(), new Glide(), new Glide(), new Glide(), new Glide(1)];
 let borrower = null, away = false;
-// How much of the window's foot the controls of a toy take up, CSS pixels, and how much of it over his hat is the page's.
-const HEAD_PX = 44, foot = new Glide();
-// How far he is raised by that, metres.
-export let raised = 0;
+// How far up the controls of a toy reach from the lower edge of the window, CSS pixels; how low the fur of his shorts hangs,
+// metres; and how many of the pixels over his hat are the page's own.
+const foot = new Glide(), HEM = -0.65, HEAD_PX = 44;
+// What the window shows of him while nobody zooms: its top and how far it reaches to either side, metres of the page's
+// space at him, and how many CSS pixels a metre has.
+export const home = { top: 0, side: 0, metre: 1 };
 
 const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
+
+// How he stands in the window for himself: his size against that in a window without controls, and how far the middle of the
+// picture is over the target. A window taller than he needs has its spare room over his hat, so that his legs run on to
+// its lower edge. For controls that reach so many pixels up he goes up, and where that room does not do, back as well:
+// they would lie across his shorts like a censor's bar.
+function stance(controls) {
+  const w = innerWidth, h = innerHeight, [across, tall] = shot.fit, hem = HEM - shot.target.y + tall / 2;
+  const whole = Math.max(tall / h, across / w), over = Math.min(HEAD_PX, h - tall / whole);
+  let taken = controls - hem * w / across;
+  if (tall * w > across * (h - taken - over)) taken = (controls * tall - hem * (h - over)) / (tall - hem);
+  taken = THREE.MathUtils.clamp(taken, 0, 0.4 * h);
+  const step = Math.max(tall / (h - taken - over), across / w), up = (h / 2 - taken) * step - tall / 2;
+  return { size: whole / step, up, step };
+}
 
 // The camera stays put and the lens narrows to zoom, so the perspective does not distort up close. It turns by
 // shifting the picture rather than itself, which keeps the figure upright wherever the zoom is pointed.
 function frame() {
   const w = innerWidth, h = innerHeight, wide = tangent(), [across, tall] = shot.fit, { target } = shot;
   const aspect = w / h, d = Math.max(tall / 2 / wide, across / 2 / (wide * aspect));
-  // a window taller than he needs has its spare room over his hat, so that his legs run on to its lower edge; for the
-  // controls of a toy he makes way as far as that room goes, or they would lie across his shorts like a censor's bar
-  const spare = Math.max(0, d * wide - tall / 2), step1 = 2 * d * wide / h;
-  raised = lifted * THREE.MathUtils.clamp(foot.at * step1, 0, Math.max(0, 2 * spare - HEAD_PX * step1)) / zoom;
-  lift = lifted * spare / zoom - raised;
-  metresPerPixel = 2 * d * wide / h / zoom;
-  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(wide / zoom));
+  const own = stance(foot.at), size = away ? zoom : zoom * own.size;
+  Object.assign(home, { top: target.y + own.up + own.step * h / 2, side: own.step * w / 2, metre: 1 / own.step });
+  lift = lifted * own.up * own.size / size;
+  metresPerPixel = 2 * d * wide / h / size;
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(wide / size));
   camera.aspect = aspect;
   camera.near = d - DEPTH;
   camera.far = d + DEPTH;
@@ -137,6 +156,7 @@ function frame() {
   const ratio = renderer.getPixelRatio(), step = metresPerPixel / ratio;
   aim.set(focus.x + target.x, focus.y + lift + target.y, 0);
   pixel.value = step;
+  lens.value.y = OPEN / Math.max(zoom, 1) ** 2;
   view.value.set(w * ratio / 2, h * ratio / 2, step, aim.y);
   sideways.value = aim.x;
   fade.value.set(h * ratio / 2 + (FADE_FROM - aim.y) / step, h * ratio / 2 + (FADE_TO - aim.y) / step);
@@ -168,9 +188,11 @@ export function zoomTo(factor, x, y) {
   frame();
 }
 
-// He stands on something that takes up so many CSS pixels at the foot of the window.
+// The controls of a toy reach so many CSS pixels up from the lower edge of the window: he makes way for them.
 export function standOver(pixels) {
   foot.to(pixels, STILL ? 0 : 0.7);
+  // a camera that is on its way back to him goes to where he will be
+  if (away && !borrower) giveBack();
 }
 
 export function easeZoom(dt) {
@@ -189,7 +211,7 @@ export function easeZoom(dt) {
 
 export function borrowCamera(by) {
   if (borrower && borrower !== by) return null;
-  if (!away) [focus.x, focus.y, Math.log(zoom), round, lifted].forEach((at, k) => Object.assign(glides[k], { at, goal: at, speed: 0 }));
+  if (!away) [focus.x, focus.y, Math.log(zoom * stance(foot.at).size), round, lifted].forEach((at, k) => Object.assign(glides[k], { at, goal: at, speed: 0 }));
   borrower = by;
   away = true;
   const mine = () => borrower === by;
@@ -208,7 +230,7 @@ const aimAt = (goals, seconds) => goals.forEach((goal, k) => glides[k].to(goal, 
 
 function giveBack(seconds = 0.9) {
   borrower = null;
-  aimAt([focusGoal.x, focusGoal.y, Math.log(zoomGoal), 0, 1], seconds);
+  aimAt([focusGoal.x, focusGoal.y, Math.log(zoomGoal * stance(foot.goal).size), 0, 1], seconds);
 }
 
 function follow(dt, makesWay) {
@@ -217,7 +239,7 @@ function follow(dt, makesWay) {
   zoom = Math.exp(glides[2].at);
   round = glides[3].at;
   lifted = glides[4].at;
-  if (!moving && !borrower) {
+  if (!moving && !makesWay && !borrower) {
     away = false;
     focus.copy(focusGoal);
     zoom = zoomGoal;

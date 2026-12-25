@@ -487,20 +487,21 @@ float sheenShare(float x, float y) {
 void main() {
   vec3 v = normalize(cameraPosition - vAt), facing = normalize(vNormal), rest = normalize(vRestNormal);
   vec4 piece = texture2D(uPiece, vUv * uAcross);
-  vec3 slope = relief(piece.xy, uDeep), color = colorHere();
-  float tips = 1.0;
+  // where the cloth turns away its weave and the ends of its pile lie too close together to be seen
+  float seen = smoothstep(0.12, 0.65, dot(facing, v)), tips = 1.0;
+  vec3 slope = relief(piece.xy, uDeep * seen), color = colorHere();
   #if LEVEL == 0
   // close up: the ends of the pile, which hangs down, so they are longer than wide
   vec4 pile = texture2D(uPiece, vUv.yx * uAcross * vec2(1.6, 3.6));
-  slope.xy += (pile.yx * 2.0 - 1.0) * uDeep;
+  slope.xy += (pile.yx * 2.0 - 1.0) * uDeep * seen;
   tips = clamp(1.0 + 6.0 * (pile.z - 0.5), 0.3, 1.9);
-  color *= mix(1.0, tips, 0.85);
+  color *= mix(1.0, tips, 0.85 * seen);
   #endif
   vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(max(lightHere(rest), vec3(0.28, 0.06, 0.06)), rest, n);
   // (deep in a fold red cloth still lights itself a little); the haze of the pile stands on the cloth and hardly follows
   // its small folds
   vec3 pileUp = normalize(mix(facing, n, 0.4));
-  float nv = faced(pileUp, v, 0.10);
+  float nv = faced(pileUp, v, 0.20);
   vec3 side = normalize(v - pileUp * nv), other = cross(pileUp, side);
   float a = (2.58126 * nv + 0.813703 * uFuzz) * uFuzz / (1.0 + 0.310327 * nv * nv + 2.60994 * nv * uFuzz);
   float b = sqrt(1.0 - nv) * (uFuzz - 1.0) * uFuzz * uFuzz * uFuzz / (0.0000254053 + 1.71228 * nv - 1.71506 * nv * uFuzz + 1.34174 * uFuzz * uFuzz);
@@ -521,12 +522,12 @@ void main() {
   }
   #endif
   float share = sheenShare(nv, uFuzz);
-  gl_FragColor = vec4((color * soft + shineOf(n, v, 0.64, vec3(0.02))) * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * mix(1.0, tips, 0.35)), 1.0);
+  gl_FragColor = vec4((color * soft + shineOf(n, v, 0.64, vec3(0.008))) * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * mix(1.0, tips, 0.35)), 1.0);
 `;
 
 // Leather, plastic, glass eyes: a colour under a gloss. With a piece of leather, that gives relief and gloss.
 const GLOSSY = `${SOLID}
-uniform float uDeep;
+uniform float uDeep, uShine;
 uniform vec2 uRough;
 
 void main() {
@@ -540,7 +541,7 @@ void main() {
     rough = mix(uRough.x, uRough.y, piece.z);
   }
   #endif
-  vec3 soft = softLight(lightHere(rest), rest, n), f0 = vec3(0.04);
+  vec3 soft = softLight(lightHere(rest), rest, n), f0 = vec3(uShine);
   float alpha = eased(rough * rough, n);
   rough = sqrt(alpha);
   vec2 far = roomShare(rough, faced(n, v, 0.05));
@@ -572,7 +573,7 @@ void main() {
 // Dark coated glass: it mirrors like a mirror, more toward its edges, and lets a little through, which the blending adds.
 // What it shows is the softbox at the front, whose lamp makes the middle of its cloth much brighter than the corners.
 const LENS = `
-#define COAT 0.17
+#define COAT 0.12
 float cloth(vec3 r) {
   vec3 at = r * (dot(uLampAt[1] - vAt, uLampFace[1]) / dot(r, uLampFace[1])) - uLampAt[1] + vAt, w = uLampWide[1], t = uLampTall[1];
   return mix(2.0, 0.5, smoothstep(0.0, 1.2, length(vec2(dot(at, w) / dot(w, w), dot(at, t) / dot(t, t)))));
@@ -586,7 +587,7 @@ void main() {
   float back = fresnel(COAT, clamp(dot(n, v), 0.0, 1.0));
   vec3 r = reflect(-v, n);
   // the coat under the glass sends a little brown back, so that a lens is never a hole
-  vec3 shine = shineOf(n, v, eased(0.0015, n), vec3(COAT)) * cloth(r) + roomSeen(r, 0.05) * back + vec3(0.022, 0.013, 0.008) * (1.0 - back);
+  vec3 shine = shineOf(n, v, eased(0.0015, n), vec3(COAT)) * cloth(r) + roomSeen(r, 0.05) * (2.0 * back) + vec3(0.022, 0.013, 0.008) * (1.0 - back);
   gl_FragColor = vec4(shine, (1.0 - back) * 0.10);
 `;
 
@@ -600,7 +601,7 @@ void main() {
   vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal);
   float deep = 0.65 * lumps(vRestAt * 260.0) + 0.35 * lumps(vRestAt * 700.0), edge = 1.0 - max(dot(n, v), 0.0);
   vec3 soft = softLight(lightHere(rest), rest, n);
-  gl_FragColor = vec4(colorHere() * soft * ((0.45 + 0.55 * deep) * (1.0 - 0.45 * edge * edge)), 1.0);
+  gl_FragColor = vec4(colorHere() * soft * ((0.62 + 0.55 * deep) * (1.0 - 0.45 * edge * edge)), 1.0);
 `;
 
 // Snow does not stay on these.
@@ -611,11 +612,11 @@ const solid = (code, settings, defines = {}) => (mesh, { pictures }, more = {}) 
   return material(mesh, code, { uTint: new THREE.Color(...tint), uPiece: repeating(pictures[piece]), uAcross: new THREE.Vector2(...across), ...rest }, { defines: { ...defines, ...more } });
 };
 // uDeep is how strong the photographs have the relief, over how much steeper model/mooboink/look.py stores it.
-const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.26, 0.22), uFuzz: 0.34, uDeep: 1.6 / 4 });
-// Two roughnesses, at the dark and the light end of the leather's own picture of it.
-const glossy = (rough = [0.5, 0.5], uDeep = 0, across, defines) => solid(GLOSSY, { across, uDeep, uRough: new THREE.Vector2(...rough) }, defines);
+const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(0.45, 0.085, 0.07), uFuzz: 0.34, uDeep: 1.6 / 4 });
+// Two roughnesses, at the dark and the light end of the leather's own picture of it; and how much it mirrors from the front.
+const glossy = (rough = [0.5, 0.5], uDeep = 0, across, defines, uShine = 0.04) => solid(GLOSSY, { across, uDeep, uShine, uRough: new THREE.Vector2(...rough) }, defines);
 // The roughness of the dullest and the brightest metal, how uneven wear makes it, and how the marks of wear run.
-const metal = (dull, polished, uWear, across, uGold = -1) => solid(METAL, { across, uWear, uGold, uRough: new THREE.Vector4(dull, polished, 0.10, 0.70) }, { ...BARE, EASE: 0.2 });
+const metal = (dull, polished, uWear, across, uGold = -1, EASE = 0.2) => solid(METAL, { across, uWear, uGold, uRough: new THREE.Vector4(dull, polished, 0.10, 0.70) }, { ...BARE, EASE });
 const fluff = solid(FLUFF, {});
 const lens = (mesh) => {
   // before the hair, and in its way: brows behind the glass do not show
@@ -625,8 +626,8 @@ const lens = (mesh) => {
 
 const LOOKS = {
   body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10], 0, undefined, BARE),
-  belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.08, 1 / 0.08]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
-  glasses: metal(0.18, 0.18, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
+  belt: glossy([0.45, 0.75], 0.8 / 2, [1 / 0.08, 1 / 0.08], {}, 0.025), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
+  glasses: metal(0.18, 0.18, 0, [1, 1], 0.4), rings: metal(0.62, 0.18, 0.08, [9, 9], -1, 0.5), bells: metal(0.62, 0.24, 0.2, [9, 9]),
 };
 // These throw no shade in the pictures: see shade.js.
 const LEFT_OUT = new Set(["rings", "bells", "lenses", "eyes"]);
