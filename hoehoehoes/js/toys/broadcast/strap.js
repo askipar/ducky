@@ -7,7 +7,7 @@
 //   strap.below()              all of him is in the picture: in an upright window the captions are under the hem from now on
 //   new Strap("idle")          only moves the captions, for a page without a show: they are under the title
 //   strap.name(event, round)   comes in from the left, over his shorts in an upright window
-//   strap.tab()                only the word Replay stays
+//   strap.tab()                only the word Replay stays, and for a few seconds beside it that a tap skips the rest
 //   strap.mark(final, note)    the final mark, at the top of an upright window
 //   strap.leave()              nothing stays; strap.gone() takes it off the page as well, after a short fade
 import { metresPerPixel, view } from "../../stage.js";
@@ -21,6 +21,7 @@ const STYLE = `
 #air .tab { display: flex; align-items: center; gap: 0.3125rem; box-sizing: border-box; width: max-content; height: 1.625rem; padding: 0 0.625rem 0.0625rem 0.375rem; border-radius: 0.375rem;
             background: rgb(16 9 5 / 0.82); color: var(--lamp); font: italic var(--serif); font-size: 1rem; }
 #air .tab svg { width: 1.125rem; height: 1.125rem; stroke-width: 2; }
+#air .tab small { overflow: hidden; color: var(--soft); font: var(--sans); white-space: nowrap; }
 #air .bar2 { filter: drop-shadow(0 0.1875rem 0.625rem rgb(12 7 4 / 0.55)); }
 #air .top { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.5rem; height: 2.125rem; padding: 0 0.625rem 0 1.0625rem; border-radius: 0.375rem 0.375rem 0 0; color: var(--ink);
             background: linear-gradient(90deg, #26418f 0 0.1875rem, #fbf6ea 0 0.375rem, #b3202a 0 0.5625rem, transparent 0), var(--paper); }
@@ -55,6 +56,9 @@ const STYLE = `
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.600 4.600v3.800h3.800M4.800 8.200a8 8 0 1 1-.7 5.400"/></svg>';
 const SANTA = '<p class="top"><b>Santa</b><i>FRA</i></p><p class="low"></p>';
 
+// What to do to skip it, and how long that is there.
+const SKIP = `· ${matchMedia("(pointer: fine)").matches ? "click" : "tap"} to skip`, SKIP_MS = 4500;
+
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const SHUT = { clipPath: "inset(-1rem 100% -1rem 0)", opacity: 1 }, OPEN = { clipPath: "inset(-1rem -1rem -1rem -1rem)", opacity: 1 };
 
@@ -83,7 +87,8 @@ export class Strap {
     low.append(event, Object.assign(document.createElement("small"), { textContent: round }));
   }
   tab() {
-    this.put("tab", `${ARROW}Replay`, 200);
+    const how = this.put("tab", `${ARROW}Replay<small>${SKIP}</small>`, 200).lastChild, wide = `${how.offsetWidth}px`;
+    move(how, [{ width: wide, opacity: 1 }, { width: calm.matches ? wide : 0, opacity: 0 }], { duration: 300, delay: SKIP_MS, easing: "ease-in-out", fill: "forwards" }).onfinish = () => how.remove();
   }
   mark(final, note) {
     const box = this.put("bar2 final", `<b></b>${SANTA}`);

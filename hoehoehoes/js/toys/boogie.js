@@ -18,9 +18,10 @@ import { handsOff, strike } from "../physics.js";
 import { POSES, pose } from "../poses.js";
 import { band, dice, ease, fill, level, TAU } from "../signal.js";
 import { channel, duck, mixer, onSound } from "../sound.js";
-import { LITE, chaseLights, home, houseLight } from "../stage.js";
+import { LITE, chaseLights, home, houseLight, lens, pixel } from "../stage.js";
 import { voice } from "../voice.js";
 import { chime, slap, sleighBell, boink as spring } from "../waves.js";
+import { bareHead } from "./barehead.js";
 import { caption, chip, dock, holdButton } from "./tray.js";
 
 const BY = "boogie";
@@ -106,7 +107,7 @@ function* bells(rate, { take = 1, long = false } = {}) {
       at += 0.010 + 0.020 * random.even();
       hard *= 0.62;
     }
-    if (k % 4 === 3) yield;
+    yield;
   }
   return even(sides);
 }
@@ -156,8 +157,8 @@ function* piano(rate, { note }) {
     const loud = n ** -0.92 * (0.25 + abs(sin(Math.PI * n * 0.127))) * exp(-at / 6200), lasts = 0.42 * (330 / hz) ** 0.4 / (1 + 0.16 * (n - 1));
     for (const [apart, left, right] of [[-0.0010, 1, 0.25], [0.0005, 0.7, 0.5], [0.0011, 0.25, 1]]) {
       ring(sides, rate, at * (1 + apart), lasts * (0.9 + 0.2 * random.even()), 0, [loud * left, loud * right]);
+      yield;
     }
-    yield;
   }
   const hammer = band(rate, 1900, 2400), wood = band(rate, 420, 300);
   for (let i = 0; i < 0.03 * rate; i++) {
@@ -229,7 +230,7 @@ function* crash(rate) {
   for (let k = 0; k < 40; k++) {
     const pan = random.even(), own = 0.05 * (0.4 + random.even());
     ring(sides, rate, 2600 * 2 ** (1.7 * random.even()), 0.25 + 0.4 * random.even(), 0.02 * random.even(), [own * sqrt(1 - pan), own * sqrt(pan)]);
-    if (k % 6 === 5) yield;
+    yield;
   }
   return even(sides, 0.4 * rate);
 }
@@ -404,14 +405,14 @@ function compose() {
     for (let s = 0; s < to; s += each) hit(bar, s, "snare", gain * (s % 4 ? 0.75 : 1), { rate: 1 + 0.02 * s });
   };
 
-  // from the house next door
+  // from the house next door. A small speaker plays neither kick nor bass, so the piano is there from the first bar on
   for (let i = 0; i < 4; i++) {
     const bar = START.door + i, chord = VAMP[i % 2];
     kicks(bar);
     roll(bar, chord, VAMP[(i + 1) % 2], i);
     if (i > 0) jingle(bar, 0.8, i > 1);
     if (i > 1) claps(bar);
-    if (i > 1) stabs(bar, chord, VAMP[(i + 1) % 2], i, 0.9);
+    stabs(bar, chord, VAMP[(i + 1) % 2], i, i > 1 ? 0.9 : 1.4);
   }
   // his chest hears it before he does: silent notes, for the dancer only
   [[4, 1], [6, -1], [8, 1], [9, -1], [10, 1], [11, -1], [12, 1], [13, -1], [14, 1], [15, -1]].forEach(([beat, side]) => hit(START.door, 4 * beat, "pop", 1, { side }));
@@ -554,7 +555,7 @@ function compose() {
 
 // Eight ways in: what comes to `pump` turns down the others by so much, and what they make goes on to the room.
 const PUMPED = { bass: 0.92, music: 0.72, voice: 0.38, bells: 0.30, high: 0.55 };
-const LOUD = 0.31;
+const LOUD = 0.31, FADE_S = 0.10;
 let desk = null;
 
 function setDesk({ context, input }) {
@@ -602,10 +603,17 @@ function hangHall() {
   if (!timer) toil();
 }
 
+// What still rings fades with the desk, for cut off in the middle of a note it would click.
 function clearDesk() {
   if (!desk) return;
-  for (const voice of [...voices]) silence(voice);
-  desk.master.disconnect();
+  const { context, master } = desk, last = [...voices];
+  master.gain.setTargetAtTime(0, context.currentTime, FADE_S / 5);
+  setTimeout(() => {
+    for (const voice of last) silence(voice);
+    master.disconnect();
+  }, 1500 * FADE_S);
+  voices.clear();
+  unready = [];
   desk = null;
 }
 
@@ -616,7 +624,12 @@ const made = new Map(), jobs = [];
 let timer = 0;
 
 const keyOf = (name, version) => `${name} ${version}`;
-const versionsOf = ({ notes, takes = [1] }) => notes ?? takes;
+// The versions of its sound that a note can be played with; none if it is only to be seen.
+function versionsFor({ name, note }) {
+  const { notes, takes = [1] } = BAND[name] ?? { takes: [] };
+  return notes ? [nearest(notes, note)] : takes;
+}
+const isReady = (event) => versionsFor(event).every((version) => made.has(keyOf(event.name, version)));
 
 function bufferOf(rate, sides) {
   const buffer = new AudioBuffer({ length: sides[0].length, sampleRate: rate, numberOfChannels: sides.length });
@@ -636,8 +649,7 @@ function listJobs(bars) {
   for (const bar of bars) {
     for (const event of bar) {
       const one = BAND[event.name], rate = one?.fine ? FINE : DULL;
-      if (!one) continue;
-      for (const version of one.notes ? [nearest(one.notes, event.note)] : versionsOf(one)) want(keyOf(event.name, version), () => one.make(rate, version), rate * (one.small ?? 1));
+      for (const version of versionsFor(event)) want(keyOf(event.name, version), () => one.make(rate, version), rate * (one.small ?? 1));
     }
     if (bar === bars[1]) want("hall", () => hall(FINE), FINE);
   }
@@ -655,9 +667,10 @@ function work(until) {
   }
 }
 
+// Only while somebody hears it, for it costs pictures.
 function toil() {
   work(performance.now() + SLICE_MS);
-  timer = jobs.length ? setTimeout(toil, REST_MS) : 0;
+  timer = desk && jobs.length ? setTimeout(toil, REST_MS) : 0;
 }
 
 // ---- the player
@@ -665,10 +678,13 @@ function toil() {
 // How far ahead the notes are handed to the sound card, which starts them on the very sample: seconds. A page that stands
 // still for less than that is not heard.
 const AHEAD = 0.9, SOON = 0.004, LATE_S = 0.02;
+// Seconds from the start to the first beat, and the most that it waits for its sounds.
+const COME_S = 0.4, WAIT_S = 2;
 const voices = new Set();
 // The song so far: from such a time of clock.js on it is so many beats from the start. due: what comes next. blows: what is to
-// be seen of it. back and lands: where it goes on after a mere tap on the button, and after a hush.
-let score = null, song = [], due = null, blows = [], back = 0, lands = 0, takes = 0;
+// be seen of it. unready: notes whose sound is not worked out yet. back and lands: where it goes on after a mere tap on the
+// button, and after a hush.
+let score = null, song = [], due = null, blows = [], unready = [], back = 0, lands = 0, takes = 0;
 
 const beatAt = (t) => {
   const part = song.findLast(({ at }) => at <= t) ?? song[0];
@@ -677,16 +693,23 @@ const beatAt = (t) => {
 // When it gets to a beat of its latest part.
 const timeOf = (beat) => song.at(-1).at + (beat - song.at(-1).beat) * BEAT;
 
-// Goes on with another bar, or in the middle of one, at that time.
-function goTo(bar, at) {
+// Goes on with another bar, or in the middle of one, at that time. waits: until when it may wait for the sounds of that bar.
+function goTo(bar, at, waits = 0) {
   song = [...song.slice(-7), { at, beat: 4 * bar }];
-  due = { bar: floor(bar), index: 0, step: ceil(16 * bar) };
+  due = { bar: floor(bar), index: 0, step: ceil(16 * bar), waits };
 }
 
 // Where it goes on when that is not simply with the next bar.
 const leads = (bar) => (bar === START.hold ? START.groove : bar === START.hush + 1 ? lands : bar === BARS ? back : null);
 
 function schedule() {
+  if (desk && now() < due.waits && !score[due.bar].every(isReady)) {
+    song.at(-1).at = now() + COME_S;
+    return;
+  }
+  due.waits = 0;
+  // it may be there before they are due
+  for (const { event, at } of unready.splice(0)) if (at > now()) sound(event, at);
   const until = now() + AHEAD;
   for (;;) {
     const event = score[due.bar][due.index], at = timeOf(4 * due.bar + (event ? event.at / 4 : 4));
@@ -708,6 +731,7 @@ function schedule() {
 // From that time on, none of what was to come, and what rings is taken off quickly.
 function cut(at) {
   blows = blows.filter((blow) => blow.at < at);
+  unready = unready.filter((one) => one.at < at);
   turns = turns.filter((one) => one.at < at);
   if (!desk) return;
   desk.at = {};
@@ -723,9 +747,9 @@ function cut(at) {
 }
 
 function sound(event, at) {
-  const one = BAND[event.name], versions = versionsOf(one), version = one.notes ? nearest(one.notes, event.note) : versions[takes++ % versions.length];
+  const one = BAND[event.name], versions = versionsFor(event), version = versions.length > 1 ? versions[takes++ % versions.length] : versions[0];
   const buffer = made.get(keyOf(event.name, version)), { context, ways, hallIn, echoIn } = desk;
-  if (!buffer) return;
+  if (!buffer) return void unready.push({ event, at });
   const rate = (event.rate ?? 1) * (one.notes ? 2 ** ((event.note - version) / 12) : 1);
   const level = new GainNode(context, { gain: one.gain * event.gain }), place = event.pan ? new StereoPannerNode(context, { pan: event.pan }) : level;
   if (event.pan) level.connect(place);
@@ -794,7 +818,7 @@ function keepPace(pace) {
 // By the bar: what is above `lid` is taken off everything and what is under `low`, and `loud` is how loud it is, so that a
 // drop has somewhere to come from. sweep and thin are the lid and the low of the chords alone.
 const OPENED = 19000, KNOBS = {
-  lid: [[0, 230], [3, 420], [3.8, 900], [3.95, OPENED]],
+  lid: [[0, 650], [2, 1100], [3.6, 2200], [3.95, OPENED]],
   low: [[10, 28], [11.4, 170], [11.93, 28], [START.climb + 4, 28], [START.climb + 6.9, 240], [START.climb + 7.6, 28], [START.hold, 28], [START.hold + 4, 260], [START.hush, 260], [START.hush + 0.3, 28]],
   loud: [[0, 0.95], [3.9, 0.95], [4, 0.80], [START.build, 0.82], [START.drop - 0.6, 0.66], [START.drop, 1], [START.belly, 0.86], [START.calm, 1], [START.climb, 0.92], [START.peak - 0.4, 0.68], [START.peak, 1.06], [START.home, 0.86], [START.hold, 0.80], [START.hold + 4, 0.64], [START.hush, 0.8], [START.tease, 0.9]],
   sweep: [[4, 700], [8, 3200], [11.9, 9000], [12, OPENED], [START.belly, 2500], [START.calm, 1500], [START.calm + 7, 7000], [START.climb, 2200], [START.climb + 7, 15000], [START.peak, OPENED], [START.home, 9000], [START.home + 7, 700], [START.hold, 1200], [START.hold + 4, 9000], [START.hush, OPENED]],
@@ -1035,7 +1059,8 @@ const SUDDEN = new Set(["drop", "peak", "hush", "tease"]);
 const PALETTE = [["#ff2f7d", "#1fb6ff"], ["#ff9a2e", "#7a4dff"], ["#ff3b30", "#22d08a"], ["#ff4fd0", "#2ad4ff"]].map((pair) => pair.map((color) => new THREE.Color(color)));
 // The ball: its size, how fast it turns, radians a second, and how many rows of little mirrors it has.
 const BALL = 0.078, SPIN = 0.32, ROWS = 17;
-let beams = [], dots = null, ball = null, haze = null, shown = "", lift = null;
+// silent: he came in without music, and all there is of a party before the first groove is its light.
+let beams = [], dots = null, ball = null, haze = null, shown = "", lift = null, silent = false;
 
 // A globe of flat little mirrors with a dark joint between them, no two quite in line.
 function mirrors() {
@@ -1111,7 +1136,7 @@ void main() {
   // the wall is a good way behind him
   vec3 l = normalize(vec3(vAt.xy, -1.7) - uBall), light = vec3(0.0);
   float up = asin(l.y) * 6.0, row = floor(up) + 0.5, round = max(floor(6.28318 * cos(row / 6.0) * 6.0), 1.0);
-  float along = (atan(l.x, l.z) + uTurn) * round / 6.28318 + 0.37 * row, one = floor(along);
+  float along = (atan(l.x, l.z) + uTurn) * round / 6.28318 + 0.37 * row, one = mod(floor(along), round);
   float spot = 1.0 - smoothstep(0.17, 0.30, length(vec2(fract(along) - 0.5, up - row)));
   vec3 tint = mix(vec3(1.0, 0.93, 0.82), mod(one + 3.0 * row, 3.0) < 1.0 ? uColor[0] : uColor[1], 0.55);
   light += uSpots * tint * spot * (0.55 + 0.45 * fract(sin(one * 12.9 + row * 78.2) * 437.5));
@@ -1130,16 +1155,20 @@ void main() {
 const FOIL = [[1, 0.70, 0.27], [1, 0.70, 0.27], [0.93, 0.93, 0.95], [0.86, 0.07, 0.06], [0.10, 0.45, 0.20]], DRAG = 3.1, FLIGHT_S = 6.5;
 let foil = [];
 
+// Half the size of a piece, how much farther its plane reaches for its blurred edge, and how far it is curled over its width
+// and its length, as slopes at the edge: the light runs over it as it turns.
+const WIDE = 0.0065, LONG = 0.012, EDGE = 0.008, CURL = [0.55, 0.35];
+
 function makeFoil(count, near, random) {
-  const geometry = new THREE.BufferGeometry(), wide = 0.0065, long = 0.012, between = (a, b) => a + (b - a) * random.even();
+  const geometry = new THREE.BufferGeometry(), between = (a, b) => a + (b - a) * random.even();
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * (WIDE + EDGE), y * (LONG + EDGE)]);
   // it shines on both sides
-  const face = [-wide, -long, 0, wide, -long, 0, wide, long, 0, -wide, long, 0];
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute([...face, ...face], 3));
-  geometry.setAttribute("normal", new THREE.Float32BufferAttribute([1, 1, 1, 1, -1, -1, -1, -1].flatMap((z) => [0, 0, z]), 3));
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([1, -1].flatMap(() => corners.flatMap(([x, y]) => [x, y, 0])), 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute([1, -1].flatMap((side) => corners.flatMap(([x, y]) => [side * CURL[0] * x / WIDE, side * CURL[1] * y / LONG, side])), 3));
   geometry.setAttribute("color", new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: count }, (_, i) => FOIL[i % FOIL.length]).flat()), 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
   const mesh = new THREE.InstancedMesh(geometry, undefined, count);
-  toyMaterial(mesh, "metal", { rough: 0.24 });
+  blur(toyMaterial(mesh, "metal", { rough: 0.24 }));
   mesh.frustumCulled = false;
   mesh.visible = false;
   const pieces = Array.from({ length: count }, (_, i) => ({
@@ -1148,6 +1177,25 @@ function makeFoil(count, near, random) {
   }));
   foil.push({ mesh, pieces });
   return mesh;
+}
+
+// The edge of a piece is as soft as the lens makes everything that far before or behind what is sharp, and never sharper than
+// a pixel: see lens of stage.js. A piece seen from the side is spread as wide, and so it is faint.
+function blur(foiled) {
+  Object.assign(foiled.uniforms, { uLens: lens, uPixel: pixel });
+  foiled.vertexShader = foiled.vertexShader.replace("void main() {", `uniform vec2 uLens;
+uniform float uPixel;
+varying vec4 vPiece;
+void main() {
+  vec3 middle = (modelMatrix * instanceMatrix[3]).xyz;
+  float soft = max(uLens.y * abs(middle.z - uLens.x) / (cameraPosition.z - uLens.x), 1.5 * uPixel);
+  float seen = abs(dot(normalize(cameraPosition - middle), instanceMatrix[2].xyz));
+  vPiece = vec4(position.xy, soft, min(${(2 * WIDE).toFixed(4)} * seen / soft, 1.0));`);
+  foiled.fragmentShader = foiled.fragmentShader.replace("void main() {", "varying vec4 vPiece;\nvoid main() {").replace(/}\s*$/, `
+  vec2 inside = clamp((vec2(${WIDE}, ${LONG}) - abs(vPiece.xy)) / vPiece.z + 0.5, 0.0, 1.0);
+  gl_FragColor.a = inside.x * inside.y * vPiece.w;
+}`);
+  Object.assign(foiled, { transparent: true, depthWrite: false });
 }
 
 const at = new THREE.Vector3(), turn = new THREE.Quaternion(), full = new THREE.Vector3(1, 1, 1), matrix = new THREE.Matrix4();
@@ -1165,24 +1213,30 @@ function throwFoil(since, { side, bottom }) {
   }
 }
 
+// How far the two beams have swung, and how far down they have come for the solo of his belly, 0 to 1.
 const swings = [0, 0];
+let low = 0;
 
 function lightUp(dt, { beat, name, b }) {
-  const [him, room, fairy, chase, beam, spots] = LIGHT[name], quiet = calmly.matches;
-  if (name !== shown) {
-    houseLight(BY, { him, room: [0.85 * room, 0.85 * room, 1.25 * room], fairy }, SUDDEN.has(name) ? 0.12 : 1.2);
+  const like = silent && name === "door" ? "groove" : name, [him, room, fairy, chase, beam, spots] = LIGHT[like], quiet = calmly.matches;
+  if (like !== shown) {
+    houseLight(BY, { him, room: [0.85 * room, 0.85 * room, 1.25 * room], fairy }, SUDDEN.has(like) ? 0.12 : 1.2);
     // it comes down while everybody waits for the drop, and stays
-    if (name !== "door") lift.to(0, 2.6);
-    shown = name;
+    if (like !== "door") lift.to(0, 2.6);
+    shown = like;
   }
   chaseLights(BY, quiet ? 0.25 * chase : chase, beat);
   // one flash to a beat, two a second: never faster
   const t = frame.to, near = 1 - exp(-dt / 0.10), pulse = quiet ? 0.9 : 0.72 + 0.42 * exp(-3 * (beat % 1)), palette = PALETTE[floor(beat / 32) % PALETTE.length], slowly = quiet ? 0.25 : 1;
+  low += ((name === "belly" ? 1 : 0) - low) * (1 - exp(-dt / 0.5));
+  const solo = (usual, then) => usual + (then - usual) * low;
   beams.forEach((light, k) => {
     const s = k ? -1 : 1, swing = (swings[k] += (wave(slowly * beat, 8, 2 * k) - swings[k]) * near), slow = -wave(slowly * beat, 16, 3 * k);
-    light.at.set(s * (1.45 + 0.45 * swing), 0.35 + 0.25 * slow, 1.7);
-    // from his belly, where they are when a drop comes, up to his face, and never under his belt
-    light.to.set(-s * 0.20 * swing, 0.12 + 0.10 * slow, 0.05);
+    // from his belly, where they are when a drop comes, up to his face, and never under his belt. While his belly has the
+    // solo they come from as low as it is and stay on it, narrower, so that nothing falls on his shorts
+    light.at.set(s * (1.45 + 0.45 * swing), solo(0.35 + 0.25 * slow, -0.10 + 0.08 * slow), 1.7);
+    light.to.set(-s * solo(0.20, 0.06) * swing, solo(0.12 + 0.10 * slow, -0.06), 0.05);
+    light.wide = solo(0.19, 0.15);
     light.color.lerp(palette[k], near);
     light.power += (beam * pulse - light.power) * near;
   });
@@ -1264,21 +1318,23 @@ let ends = [], things = [], ducked = 1, under = 1, laughs = -Infinity;
 export async function start(stage) {
   score = compose();
   listJobs(score);
-  toil();
   [song, blows, turns, held, shown, lift, unsaid, laughs] = [[], [], [], null, "", new Glide(1), [...LINES], -Infinity];
-  goTo(START.door, now() + 0.4);
+  // the first two bars are for those who hear them: without the sound hardly anything happens there
+  silent = !mixer(BY);
+  goTo(START.door + (silent ? 2 : 0), now() + COME_S, now() + WAIT_S);
   ends = [onPace(keepPace), onSound((on) => {
     clearDesk();
     offer?.drop();
     if (!on) return;
     setDesk(mixer(BY));
+    if (!timer) toil();
     // it was going on in silence, and is heard from here
     const t = now();
     cut(t);
     if (t > song.at(-1).at) goTo(beatAt(t) / 4, t);
   })];
+  bareHead(BY, stage);
   beams = [partyLight(BY), partyLight(BY)].filter(Boolean);
-  for (const light of beams) light.wide = 0.19;
   dots = partyLight(BY);
   if (dots) {
     dots.at.set(-0.9, 1.6, 1.9);

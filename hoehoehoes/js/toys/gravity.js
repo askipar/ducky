@@ -7,16 +7,15 @@
 //   - where little pulls at him his springs are softened, so that whatever moves is slower and goes farther, as in a film of
 //     men on the Moon; he keeps his shape, because the pull is lessened by as much;
 //   - what would hold him in another shape, such as a round belly, is worked out once from his own springs.
-import * as THREE from "../../vendor/three/build/three.module.js";
 import { frame } from "../clock.js";
 import { Glide } from "../glide.js";
 import { drive, flesh, handsOff, mass, onStep, twitch } from "../physics.js";
 import { pose } from "../poses.js";
-import { toyMaterial } from "../look.js";
 import { TAU, band, dice, dull, ease, fill, level } from "../signal.js";
 import { addSound, channel, duck, onSound, play, prepare } from "../sound.js";
 import { houseLight } from "../stage.js";
 import { EARTH, HEAVIEST, extra, gravity, wind } from "../world.js";
+import { bareHead } from "./barehead.js";
 import { caption, dial, dock } from "./tray.js";
 
 const BY = "gravity";
@@ -271,7 +270,6 @@ function stand(t, to) {
   to.turn += SHAKE.turn * shake * Math.sin(TAU * SHAKE.hz * t + 1);
   // tipped over his eyes it sits higher, or his head would come through the fold in it
   to.hatRise = Math.max(to.hatRise, 0.11 * (to.hatTip - 0.09));
-  it.hatUp = to.hatRise;
 }
 
 // ---- from world to world
@@ -323,11 +321,12 @@ function settle(pull, light, jump) {
     gravity(BY, Math.min(HEAVIEST, pull + 0.35 * jump), 0.10);
     go(0.35);
     act("oof", hard);
-    say("thump", { gain: 0.8 * hard });
     if (it.world === "Jupiter") later(0.9, () => act("strain"));
     if (it.world === "Earth") act("phew");
   });
-  if (hard > 0.3) later(0.52, () => say("oof", { gain: 0.9 * hard, rate: pull > 2 ? 0.86 : 1 }));
+  // that is heard when it has reached the ground: his head is lowest then
+  later(0.60, () => say("thump", { gain: 0.6 * hard }));
+  if (hard > 0.3) later(0.66, () => say("oof", { gain: 0.9 * hard, rate: pull > 2 ? 0.86 : 1 }));
   later(0.9, () => gravity(BY, pull, 0.7));
 }
 
@@ -461,69 +460,6 @@ function sea(x, y, z, push, t) {
   push.z += much * (0.5 + 0.5 * Math.sin(two + 0.7));
 }
 
-// ---- his bare head
-
-// Where his hat sits the baked light is black, on his skin and in the hat. So while it is off, the top of his head is drawn
-// once more with the light it would have without a hat, from the first height up not at all, from the second on in full;
-// and the hat gets a lining: a dome round `middle`, `half` as large, whose edge follows the brim's: so much lower on his
-// left and higher in front, metres. It covers the dark hair inside the brim, which is up to `over` steps of depth nearer.
-const BARE = [0.385, 0.412], BAKED = "baked *= baked * uLightScale;";
-const LINING = { middle: [0, 0.419, 0.059], half: [0.084, 0.100, 0.107], slant: [-0.007, 0.0145], tint: [0.24, 0.014, 0.016], over: 10000 };
-
-function bareHead({ scene, parts: { body, hat }, prepare: ready }) {
-  const { geometry: whole, material: skin } = body, { position } = whole.attributes, { array } = whole.index, some = [];
-  for (let f = 0; f < array.length; f += 3) if (position.getY(array[f]) > BARE[0]) some.push(array[f], array[f + 1], array[f + 2]);
-  const geometry = new THREE.BufferGeometry().setIndex(some);
-  // the same points as his own, by the same numbers
-  geometry.attributes = whole.attributes;
-  const { vertexShader, fragmentShader, uniforms, defines } = skin;
-  const material = new THREE.ShaderMaterial({
-    vertexShader, uniforms, defines: { ...defines }, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    fragmentShader: fragmentShader.replace(BAKED, `${BAKED}
-  baked = mix(baked, 0.9 * (keyOn(before) + othersOn(before)), smoothstep(${BARE[0]}, ${BARE[1]}, vRestAt.y));`),
-  });
-  const pate = new THREE.SkinnedMesh(geometry, material), lining = hatLining();
-  pate.bind(body.skeleton, body.bindMatrix);
-  pate.frustumCulled = pate.visible = lining.visible = false;
-  scene.add(pate);
-  const { bones, boneInverses } = hat.skeleton, k = bones.findIndex(({ name }) => name === "hat");
-  lining.matrixAutoUpdate = false;
-  lining.matrix.copy(boneInverses[k]);
-  bones[k].add(lining);
-  ready(pate);
-  ready(lining);
-  let dressed = skin.version;
-  return {
-    show(on) {
-      pate.visible = lining.visible = on;
-      // snow, party lights and quality change his skin's shader, and this one is to keep up
-      if (dressed === skin.version) return;
-      dressed = skin.version;
-      material.defines = { ...skin.defines };
-      material.needsUpdate = true;
-    },
-    end() {
-      for (const one of [pate, lining]) one.removeFromParent();
-      for (const one of [material, lining.geometry, lining.material]) one.dispose();
-      geometry.attributes = {};
-      geometry.dispose();
-    },
-  };
-}
-
-// Seen from inside only, and darker the deeper in and close to his head.
-function hatLining() {
-  const { middle: [x, y, z], half: [wide, high, deep], slant: [left, front], tint, over } = LINING, dome = new THREE.SphereGeometry(1, 32, 12, 0, TAU, 0, Math.PI / 2);
-  const { position: { array: at, count }, normal: { array: way } } = dome.attributes, color = new Float32Array(3 * count);
-  for (let i = 0; i < count; i++) color.fill((1 - 0.75 * at[3 * i + 1]) * Math.min(1, 0.25 + 1.9 * at[3 * i + 1]), 3 * i, 3 * i + 3);
-  dome.applyMatrix4(new THREE.Matrix4().set(-wide, 0, 0, x, -left, high, front, y, 0, 0, deep, z, 0, 0, 0, 1));
-  dome.setAttribute("color", new THREE.BufferAttribute(color, 3));
-  way.forEach((v, i) => { way[i] = -v; });
-  const mesh = new THREE.Mesh(dome);
-  Object.assign(toyMaterial(mesh, "glossy", { tint, rough: 0.9 }), { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -over });
-  return mesh;
-}
-
 // ---- the wheel
 
 // A small round picture before each name; Space has a star.
@@ -544,9 +480,10 @@ function drawWorlds(wheel) {
 export function start(stage) {
   it = {
     world: "Earth", shares: Object.fromEntries(NAMES.map((name) => [name, new Glide(name === "Earth" ? 1 : 0)])), falls: new Glide(0),
-    ends: [], cues: [], acts: [], seen: new Set(), line: null, idleAt: Infinity, turns: 0, slow: 1, waves: 0, combing: false, middle: 0, pulls: new Float64Array(KEPT), at: 0, hatUp: 0,
-    hz: 1, quiet: 1, whistle: null, air: null, push: pushFor(roundShape()), was: readSprings(), head: bareHead(stage),
+    ends: [], cues: [], acts: [], seen: new Set(), line: null, idleAt: Infinity, turns: 0, slow: 1, waves: 0, combing: false, middle: 0, pulls: new Float64Array(KEPT), at: 0,
+    hz: 1, quiet: 1, whistle: null, air: null, push: pushFor(roundShape()), was: readSprings(),
   };
+  bareHead(BY, stage);
   it.wheel = dial({ label: "Gravity", stops: NAMES, at: "Earth", onTurn: turn });
   drawWorlds(it.wheel);
   dock(BY, it.wheel);
@@ -563,7 +500,6 @@ export function update(dt) {
   it.combing = true;
   it.middle = mass.chin.bone.matrixWorld.elements[12];
   it.waves = calm.matches ? 0 : mix("sea");
-  it.head.show(it.hatUp > 0.004);
   it.acts = it.acts.filter(({ from, long, level: { at } }) => frame.to < from + long && at > 0);
   const due = it.cues.filter(({ at }) => at <= frame.to);
   it.cues = it.cues.filter(({ at }) => at > frame.to);
@@ -575,8 +511,6 @@ export function update(dt) {
 
 export function pause() {
   channel(BY, 0, 0.2);
-  // his hat may be off in what is shown instead of him
-  it.head.show(true);
 }
 
 export function resume() {
@@ -587,7 +521,6 @@ export function stop() {
   // it may have failed on its way in
   if (!it) return;
   for (const end of it.ends) end();
-  it.head.end();
   it.line?.drop();
   soften(1);
   it = null;

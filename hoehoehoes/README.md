@@ -35,7 +35,7 @@ With `npx wrangler dev` you get those as well, with totals of their own.
 | `js/start.js`, `progress.js`, `download.js`, `files.js` | Getting everything here, and saying so when something fails. |
 | `js/main.js`, `stage.js`, `pace.js` | The frame loop, the renderer, the film look, the camera, and how finely he is drawn. |
 | `js/flesh.js`, `physics.js`, `bells.js`, `poses.js`, `life.js`, `input.js`, `pick.js` | What makes him move: soft masses on springs at 240 steps a second, the piercings, how he stands, your fingers. |
-| `js/look.js`, `lamps.js`, `shade.js`, `hair.js`, `extras.js`, `party.js`, `snow.js` | What he is made of and how light falls on it. |
+| `js/look.js`, `lamps.js`, `shade.js`, `hair.js`, `comb.js`, `extras.js`, `party.js`, `snow.js` | What he is made of and how light falls on it. |
 | `js/sound.js`, `voice.js`, `waves.js`, `echo.js`, `signal.js`, `clock.js` | Every sound, worked out on the spot. There are no sound files. |
 | `js/counter.js` | The three counters, which are the totals of everybody who ever played. |
 | `js/toys.js`, `js/toys/`, `js/world.js`, `layers.js`, `meter.js`, `recorder.js` | The toys in the tin, and what the page offers them. `TOYS.md` is their guide. |

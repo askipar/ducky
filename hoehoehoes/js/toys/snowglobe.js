@@ -6,16 +6,16 @@
 // hands.js the fingers, shot.js the camera; drawing.js and glass.js draw all that, box.js is what one hears.
 import { dock, holdButton, undock } from "./tray.js";
 import { now } from "../clock.js";
-import { addFront } from "../layers.js";
+import { addFront, addOver } from "../layers.js";
 import { moves } from "../meter.js";
 import { drive, LAUGH, nudge, strike, whereIs } from "../physics.js";
-import { onSound, play, prepare as prepareSounds } from "../sound.js";
-import { snowOn } from "../snow.js";
+import { duck, onSound, play, prepare as prepareSounds } from "../sound.js";
+import { snowOn, surveyed } from "../snow.js";
 import { beforeDrawing, quality } from "../stage.js";
 import { falls, wind, winds } from "../world.js";
 import { Acting } from "./snowglobe/acting.js";
 import { Box, SOUNDS } from "./snowglobe/box.js";
-import { drawCrystal, drawDrifts, drawFlakes, drawLumps, glitter } from "./snowglobe/drawing.js";
+import { drawCrystal, drawDrifts, drawFlakes, drawLumps, fade, glitter } from "./snowglobe/drawing.js";
 import { Flakes } from "./snowglobe/flakes.js";
 import { Flow } from "./snowglobe/flow.js";
 import { openGlass } from "./snowglobe/glass.js";
@@ -27,18 +27,22 @@ import { Shot } from "./snowglobe/shot.js";
 import { Slides } from "./snowglobe/slides.js";
 
 const BY = "snowglobe", { middle, radius } = GLOBE, { hypot, min, max, abs, round } = Math;
-// By the page's quality, from the best down: flakes, cells of water on a side, and lumps at a time.
-const FLAKES = [8000, 7000, 5500, 3800, 2400], CELLS = [18, 16, 16, 14, 12], LUMPS = [40, 40, 30, 20, 12];
+// By the page's quality, from the best down: flakes, cells of water on a side, and lumps at a time. The glass is a fine one up to this.
+const FLAKES = [8000, 7000, 5500, 3800, 2400], CELLS = [18, 16, 16, 14, 12], LUMPS = [40, 40, 30, 20, 12], FINEST = 2;
 // What a flake that lands leaves on him, for a globe of 5000 of them: a spot this wide where it was, and a little everywhere, for all
 // the fine snow between the flakes. One that has just come off him leaves less.
 const LEAVES = 0.28, SPOT = 0.034, FINE = 0.0019, AGAIN = 0.05;
 // The globe comes up in somebody's hand while the camera draws back, and is put down after so many seconds.
 const HELD_UP = 1.7, UP = 0.20;
+// It comes within so many seconds, and goes as it came: glass, ground and flakes fade [from, to] while the camera is on its way back.
+const COMES = 0.4, GOES = [0.30, 0.80], GONE = 0.95;
 // What is thrown about this hard, m/s², whirls up snow; it lifts all of it within a second at ALL. When it has been quieter for
 // CALM seconds, the storm is over and the snow falls.
 const STIRS = 5, ALL = 24, CALM = 0.35, LIFTS = 0.75;
 // All jolts together, metres per second, from which on it is a storm, and not somebody who moved the globe.
 const ROUSES = 8;
+// How loud his bells and slaps are while the globe is shaken, or nobody would hear the water.
+const UNDER = 0.4;
 // How much of the globe's own movement his flesh feels.
 const FEELS = 0.075;
 // Snow comes loose where he wobbles harder than this, times Earth's pull: [region of meter.js, how hard]. A laugh is just enough. From
@@ -52,35 +56,61 @@ const LOOSE_S = 0.42, AT_ONCE = 0.2, LOOSE_LIES = 0.16;
 const THAWS = { chest_L: 26, chest_R: 26, belly: 24, shoulder_L: 30, shoulder_R: 30, arm_L: 34, arm_R: 34, beard: 90, hat: 150 }, DRIES = 40;
 // How strongly his hair feels the water, m/s² for a metre a second, and the water another toy's wind.
 const STREAMS = 42, BLOWS = 0.05;
+// How long he is held up at a time while all this is worked out, milliseconds.
+const PIECE_MS = 8;
 
 let globe = null;
 // Who wants less motion sees the globe itself move this much less; the snow in it is shaken all the same.
 const still = matchMedia("(prefers-reduced-motion: reduce)"), CALMER = 0.3;
 
+// What takes long to work out, in pieces: a generator that rests after each of them.
+function* workOut(mine, { body, hat, trim_core: trim, shorts }) {
+  const him = mine.him = shapeOf([body, hat, trim, shorts]), level = mine.level = quality;
+  yield;
+  mine.solid = (x, y, z) => him.has(x, y, z) || y < ground(x, z) - 0.02;
+  mine.flow = new Flow(CELLS[level], middle, radius, mine.solid, FLAKES[level]);
+  yield* surveyed();
+}
+
+// Does that between the pictures, a little at a time, so that he goes on moving, for as long as it is wanted.
+async function atLeisure(work, wanted) {
+  for (let done = false; !done && wanted();) {
+    for (const end = performance.now() + PIECE_MS; !done && performance.now() < end;) ({ done } = work.next());
+    await new Promise((goOn) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => { port1.close(); goOn(); };
+      port2.postMessage(0);
+    });
+  }
+}
+
 export async function start({ parts, prepare }) {
-  const mine = globe = { shown: 0, jolts: 0, quiet: 0, wild: 0, loose: {}, heldUp: 0, hops: [], bubble: [0, 0], ready: false };
-  const glass = await openGlass(BY, () => globe === mine);
-  if (!glass) return;
-  const level = quality, him = shapeOf([parts.body, parts.hat, parts.trim_core, parts.shorts]);
-  const flow = new Flow(CELLS[level], middle, radius, (x, y, z) => him.has(x, y, z) || y < ground(x, z) - 0.02, FLAKES[level]);
-  const flakes = new Flakes(FLAKES[level], { flow, him, middle, radius, ground }), snow = snowOn(BY), box = new Box(BY);
-  const held = new Held(clonk);
+  const mine = globe = { shown: 0, jolts: 0, quiet: 0, wild: 0, loose: {}, heldUp: 0, hops: [], bubble: [0, 0], ready: false }, wanted = () => globe === mine;
+  const [glass] = await Promise.all([openGlass(BY, wanted), atLeisure(workOut(mine, parts), wanted)]);
+  if (!wanted()) return void glass?.close();
+  const { level, him, flow } = mine, flakes = new Flakes(FLAKES[level], { flow, him, middle, radius, ground }), snow = snowOn(BY), box = new Box(BY), held = new Held(clonk);
   // before the shot, which leaves room for it
-  dock(BY, holdButton({ label: "Shake", icon: "snowglobe", key: "s", onHold: (on) => held.shake(on) }));
+  dock(BY, holdButton({ label: "Hold to shake", icon: "snowglobe", key: "s", onHold: (on) => held.shake(on) }));
   const slides = new Slides(LUMPS[level], { him, whereIs, ground, flakes }), shot = new Shot(BY);
-  const things = { bits: drawFlakes(flakes), drifts: drawDrifts(ground), lumps: drawLumps(LUMPS[level]), crystal: drawCrystal() };
-  Object.assign(mine, { level, him, flow, flakes, snow, box, held, slides, shot, glass, things, live: moves(BY) });
+  const things = { drifts: drawDrifts(ground), lumps: drawLumps(LUMPS[level]), bits: drawFlakes(flakes), crystal: drawCrystal() };
+  Object.assign(mine, { flakes, snow, box, held, slides, shot, glass, things, live: moves(BY) });
   mine.act = new Acting({ by: BY, box, held, glass, crystal: things.crystal, push: (share, seconds) => shot.near(share, seconds), shed, puff,
     loosen: (where, push) => comesLoose(where, 0.5, push) });
   mine.hands = new Hands({ by: BY, now, held, snow, slides, act: mine.act, puff });
-  for (const one of Object.values(things)) addFront(BY, one);
   things.crystal.renderOrder = 110;
   mine.look = () => glass.look();
   beforeDrawing.add(mine.look);
   wind(BY, stream);
   mine.hush = onSound((on) => on && prepareSounds(...SOUNDS));
-  await Promise.all([...Object.values(things), glass.sheet].map(prepare));
-  if (globe !== mine) return;
+  // on the stage only when the graphics card is ready for them
+  const seen = [...Object.values(things).map((one) => [one, addFront]), [glass.sheet, addOver]];
+  await Promise.all(seen.map(([one]) => prepare(one)));
+  for (const [one, add] of seen) {
+    const away = add(BY, one);
+    // turned off meanwhile
+    if (!wanted()) away();
+  }
+  if (!wanted()) return;
   if (!still.matches) {
     held.grab();
     mine.heldUp = HELD_UP;
@@ -154,12 +184,19 @@ function stream(x, y, z, push) {
 }
 
 export function update(dt, his) {
-  const { ready, shot } = globe;
-  shot?.update(dt);
+  const { ready, shot, going } = globe;
+  if (!going) shot?.update(dt);
   if (!ready) return;
+  if (quality > globe.level) lighten();
   const { held, glass, act, box, things, flakes, slides, hands } = globe;
-  globe.shown = min(1, globe.shown + dt / 0.4);
-  glass.show(globe.shown * globe.shown * (3 - 2 * globe.shown));
+  if (going) {
+    going.t += dt;
+    globe.shown = min(globe.shown, 1 - min(1, max(0, (going.t - GOES[0]) / (GOES[1] - GOES[0]))));
+    if (going.t > GONE) going.done();
+  } else globe.shown = min(1, globe.shown + dt / COMES);
+  const share = globe.shown * globe.shown * (3 - 2 * globe.shown);
+  glass.show(share);
+  fade(share);
   if (globe.heldUp > 0) {
     const t = min(1, 1.5 * (1 - (globe.heldUp -= dt) / HELD_UP));
     if (hands.fingers.size) globe.heldUp = 0;
@@ -178,6 +215,23 @@ export function update(dt, his) {
   slides.draw(things.lumps);
   glitter(now());
   things.bits.show(now());
+}
+
+// The page has made him coarser because it was all too much: the globe goes along, and its water flows on.
+function lighten() {
+  const { flakes, flow, slides, glass } = globe;
+  globe.level = quality;
+  flakes.keep(FLAKES[quality]);
+  slides.keep(LUMPS[quality]);
+  globe.flow = flakes.flow = new Flow(CELLS[quality], middle, radius, globe.solid, FLAKES[quality]).after(flow);
+  if (quality > FINEST) glass.plain();
+}
+
+// While it is shaken one hears the water, and his own sounds under it.
+function quieten(on) {
+  if (Boolean(globe.quietened) === on) return;
+  globe.quietened = on;
+  duck(BY, on ? UNDER : null, on ? 0.1 : 1);
 }
 
 function go(his) {
@@ -203,14 +257,18 @@ function go(his) {
     flow.stir(his, ...thrown);
     sloshes(thrown[0], hard);
     const roused = globe.jolts > ROUSES;
-    if ((globe.jolts += hard * his) > ROUSES) {
-      if (!roused) flakes.renew();
-      act.shaken();
+    if ((globe.jolts += hard * his) > ROUSES && !roused) flakes.renew();
+    if (!globe.going) {
+      quieten(true);
+      if (globe.jolts > ROUSES) act.shaken();
     }
     globe.quiet = 0;
-  } else if ((globe.quiet += his) > CALM && !held.up) {
-    if (globe.jolts > ROUSES) act.calm();
-    globe.jolts = 0;
+  } else if ((globe.quiet += his) > CALM) {
+    quieten(false);
+    if (!held.up) {
+      if (globe.jolts > ROUSES && !globe.going) act.calm();
+      globe.jolts = 0;
+    }
   }
   jostle(his);
   if (winds.size > 1) flow.blow(his, [...winds].filter((fn) => fn !== stream), BLOWS, now());
@@ -258,7 +316,7 @@ function sloshes(x, hard) {
   const way = abs(x) > 8 ? Math.sign(x) : 0;
   if (!way || way === globe.way) return;
   globe.way = way;
-  play("slosh", { by: BY, gain: min(0.7, 0.012 * hard), pan: 0.4 * way, rate: 0.9 + 0.25 * Math.random() });
+  play("slosh", { by: BY, gain: min(0.7, 0.024 * hard), pan: 0.4 * way, rate: 0.9 + 0.25 * Math.random() });
 }
 
 function thaw(his, hard) {
@@ -282,6 +340,7 @@ export function pause() {
   act.leave();
   hands.close();
   shot.give();
+  quieten(false);
   glass.show(0);
   for (const one of Object.values(things)) one.visible = false;
 }
@@ -292,6 +351,20 @@ export function resume() {
   hands.open();
   shot.take();
   for (const [name, one] of Object.entries(things)) one.visible = name !== "crystal";
+}
+
+// Turned off, it goes as it came. For those who want less motion the camera cuts, and so does the globe.
+export function leave() {
+  if (!globe?.ready || still.matches) return undefined;
+  const { shot, act, hands, held } = globe;
+  undock(BY);
+  act.leave();
+  hands.close();
+  held.drop();
+  shot.give();
+  quieten(false);
+  globe.heldUp = 0;
+  return new Promise((done) => { globe.going = { t: 0, done }; });
 }
 
 export function stop() {

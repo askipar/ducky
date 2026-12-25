@@ -16,5 +16,5 @@ export function ground(x, z) {
 // How much of the light gets there: little right at his legs, which stand in it, and in their shade behind him.
 ground.open = (x, z) => {
   const leg = Math.hypot(Math.abs(x) - LEGS[0], 1.1 * (z - LEGS[1])), shade = Math.exp(-(((x - 0.30) / 0.22) ** 2) - (((z + 0.22) / 0.16) ** 2));
-  return Math.min(1, Math.max(0, (leg - 0.085) / 0.12)) ** 0.7 * (1 - 0.55 * shade);
+  return Math.min(1, Math.max(0, (leg - 0.150) / 0.13)) * (1 - 0.55 * shade);
 };

@@ -25,7 +25,7 @@ import { onReturn } from "./toys.js";
 
 // How finely and how fully the scene is drawn, best first: shading says how much work the materials put in (0 the most),
 // shade how many pixels the pictures of the moving shade have on a side, hair is the share of the strands, finish whether
-// there is vignette and grain. A device that cannot keep up moves down the list.
+// there is vignette and grain. A device that cannot keep up moves down the list, and back up what it went down for a toy.
 const QUALITY = [
   { pixelRatio: 2, shading: 0, shade: 1024, hair: 1, finish: true },
   { pixelRatio: 1.5, shading: 0, shade: 1024, hair: 0.7, finish: true },
@@ -135,6 +135,23 @@ function stance(controls) {
   taken = THREE.MathUtils.clamp(taken, 0, 0.4 * h);
   const step = Math.max(tall / (h - taken - over), across / w), up = (h / 2 - taken) * step - tall / 2;
   return { size: whole / step, up, step };
+}
+
+// Has the graphics card make the shaders of these things, and waits for them without holding up the page. What has been thrown
+// away meanwhile is not waited for: three's own compileAsync fails there and is never done.
+export function shadersFor(things) {
+  const making = renderer.compile(things, camera, scene);
+  return new Promise((done) => {
+    const look = () => {
+      for (const material of making) {
+        const { currentProgram } = renderer.properties.get(material);
+        if (!currentProgram || currentProgram.isReady()) making.delete(material);
+      }
+      if (making.size) setTimeout(look, 10);
+      else done();
+    };
+    look();
+  });
 }
 
 // The camera stays put and the lens narrows to zoom, so the perspective does not distort up close. It turns by
@@ -467,16 +484,26 @@ finish.renderOrder = 1000;
 // Share of the strands to draw at this quality; how much work the materials put in, and whether shade moves.
 export const strands = { share: 1, listeners: [] };
 export const shading = { level: 0, shade: false, listeners: [] };
+export const shadingOf = (quality) => ({ level: QUALITY[quality].shading, shade: QUALITY[quality].shade > 0 && !OFF.has("shadow") });
+
+// Combing one part of his hair for another share holds the page up for a moment, on a phone for a second or two. Going down that
+// is done at once; on the way up each part waits for a call of combNext.
+const combed = new WeakMap();
+function comb(listen) {
+  if (combed.get(listen) === strands.share) return;
+  combed.set(listen, strands.share);
+  listen(strands.share);
+}
 
 let thermal = false;
-function applyQuality() {
+function applyQuality(hairToo = true) {
   const level = QUALITY[quality], [across, tall] = shot.fit;
   const sample = thermal ? SENSOR_WIDTH / Math.min(innerWidth, innerHeight * across / tall) : Infinity;
   renderer.setDrawingBufferSize(innerWidth, innerHeight, Math.min(devicePixelRatio, level.pixelRatio, sample));
   renderer.getDrawingBufferSize(set.uCanvas.value);
   set.uVignette.value = level.finish && !OFF.has("finish") ? 0.3 : 0;
   strands.share = level.hair;
-  for (const listen of strands.listeners) listen(level.hair);
+  if (hairToo) strands.listeners.forEach(comb);
   const pixels = OFF.has("shadow") ? 0 : level.shade;
   sizeShade(pixels, level.shading);
   if (shading.level !== level.shading || shading.shade !== pixels > 0) {
@@ -491,13 +518,27 @@ export function thermalCamera(enabled) {
   resize();
 }
 
-// Moves so many levels down the list in one go, so that the hair is combed once. Reports false when there is nowhere to go.
-export function lowerQuality(steps = 1) {
-  if (qualityPinned || quality === LOWEST_QUALITY) return false;
-  quality = Math.min(LOWEST_QUALITY, quality + steps);
+// Goes down the list to this level in one go, so that the hair is combed once. Reports false when that is no way down.
+export function lowerQuality(to) {
+  if (qualityPinned || to <= quality) return false;
+  quality = to;
   applyQuality();
   frame();
   return true;
+}
+
+// Goes back up to this level, all but the hair, which follows with combNext.
+export function raiseQuality(to) {
+  if (qualityPinned || to >= quality) return;
+  quality = to;
+  applyQuality(false);
+  frame();
+}
+
+// Combs one part of his hair that still has the share of a lower level, if there is one.
+export function combNext() {
+  const late = strands.listeners.find((listen) => combed.get(listen) !== strands.share);
+  if (late) comb(late);
 }
 
 function resize() {

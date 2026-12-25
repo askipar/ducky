@@ -4,6 +4,7 @@
 //   slides.add([x, y, z], size, push, land)   one comes loose at that place of him at rest and is so large, metres; push is how fast it
 //                                             starts, sideways and down. land(x, y, size, speed) when it hits the ground, if not
 //                                             before: it may return true to take it over, such as his belly under his hat
+//   slides.keep(count)                        from now on there are only so many at a time
 //   slides.step(dt, fall)
 //   slides.draw(mesh)                         into a mesh of drawLumps
 const GRIP = 0.62, SLOWS = 1.7, SINKS = 1.5, LEAVES = 9;
@@ -20,6 +21,11 @@ export class Slides {
   add([x, y, z], size, [push, down] = [0, 0], land = null) {
     if (this.all.length >= this.count) this.all.shift();
     this.all.push({ x, y, z: z + 0.4 * size, vx: push, vy: -down, vz: 0, size, turn: 7 * this.all.length + 40 * x, on: true, land, t: 0, off: null });
+  }
+
+  keep(count) {
+    this.count = count;
+    this.all = this.all.slice(-count);
   }
 
   // How far his flesh is from its place at rest there.

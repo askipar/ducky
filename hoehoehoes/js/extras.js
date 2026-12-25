@@ -5,10 +5,13 @@
 //   switchOn(name)                 a promise that is kept when the graphics card has the shaders and they are in use. Until then
 //                                  he is drawn as before, without a hitch
 //   switchOff(name)
+//
+// For pace.js, which changes how much work the materials put in, just as smoothly:
+//   reshade({ level, shade }, change)   calls change(), which goes over to that shading (stage.js), once its shaders are there
 import * as THREE from "../vendor/three/build/three.module.js";
-import { camera, renderer, scene } from "./stage.js";
+import { camera, renderer, scene, shadersFor, shading } from "./stage.js";
 
-const known = new Map(), wanted = new Set(), NAMES = ["PARTY", "SNOW"], TWINS_MS = 1000;
+const known = new Map(), wanted = new Set(), NAMES = ["PARTY", "SNOW"];
 let inUse = "", work = Promise.resolve();
 
 const defines = (names) => Object.fromEntries(names.split(" ").filter(Boolean).map((name) => [name, ""]));
@@ -41,29 +44,60 @@ const asked = () => NAMES.filter((name) => wanted.has(name)).join(" ");
 
 async function arrange() {
   for (let names = asked(); names !== inUse; names = asked()) {
-    const twins = names ? await compiled(names) : [];
-    // the materials take the shaders of their twins over as they are drawn
-    setTimeout(() => twins.forEach((twin) => twin.dispose()), TWINS_MS);
-    if (names !== asked()) continue;
-    for (const material of known.keys()) {
-      for (const name of NAMES) delete material.defines[name];
-      Object.assign(material.defines, defines(names));
-      material.needsUpdate = true;
-    }
-    inUse = names;
+    const dress = (had, about) => {
+      prime(about);
+      for (const name of NAMES) delete had[name];
+      Object.assign(had, defines(names));
+    };
+    await goOver(() => true, dress, () => names === asked(), () => {
+      for (const [material, about] of known) {
+        dress(material.defines, about);
+        material.needsUpdate = true;
+      }
+      inUse = names;
+    });
   }
 }
 
-// Has the graphics card make the shaders for these names, for twins of the materials, while they themselves are in use.
-async function compiled(names) {
-  const things = [...known].map(([material, about]) => {
-    prime(about);
-    const { vertexShader, fragmentShader, uniforms, side, transparent, premultipliedAlpha, blending } = material;
-    const twin = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, side, transparent, premultipliedAlpha, blending });
-    for (const [name, value] of Object.entries(material.defines)) if (!NAMES.includes(name)) twin.defines[name] = value;
-    Object.assign(twin.defines, defines(names));
-    return Object.create(about.mesh, { material: { value: twin } });
-  });
-  await renderer.compileAsync({ traverse: (fn) => things.forEach(fn), traverseVisible() {} }, camera, scene);
-  return things.map(({ material }) => material);
+export function reshade({ level, shade }, change) {
+  const go = () => {
+    if (shading.level === level && shading.shade === shade) return change();
+    // in the order in which look.js does it: to three the same pieces in another order are another shader
+    const dress = (had) => {
+      delete had.SHADE;
+      Object.assign(had, { LEVEL: level, ...(shade && { SHADE: "" }) });
+    };
+    return goOver(({ defines: had }) => "LEVEL" in had, dress, () => true, change);
+  };
+  return (work = work.then(go, go));
+}
+
+// Has the graphics card make the shaders that these materials will have when dress has changed their defines, for twins of them,
+// while they themselves are in use. If that is still wanted when they are there, change() goes over to them.
+async function goOver(which, dress, wantedStill, change) {
+  const twins = new Map(), all = () => [...known.keys()].filter(which);
+  // what comes while the shaders of the others are being made gets a twin, too
+  for (let late; wantedStill() && (late = all().filter((material) => !twins.has(material))).length;) {
+    for (const material of late) twins.set(material, twinOf(material, dress));
+    await shadersFor(worn(late.map((material) => [material, twins.get(material)])));
+  }
+  if (wantedStill()) {
+    change();
+    // the materials take over the shaders of their twins, those of things that are out of sight as well
+    renderer.compile(worn(all().map((material) => [material, material])), camera, scene);
+  }
+  twins.forEach((twin) => twin.dispose());
+}
+
+function twinOf(material, dress) {
+  const { vertexShader, fragmentShader, uniforms, side, transparent, premultipliedAlpha, blending } = material;
+  const twin = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, side, transparent, premultipliedAlpha, blending });
+  dress(Object.assign(twin.defines, material.defines), known.get(material));
+  return twin;
+}
+
+// The meshes of these materials with others on them, as three's compile goes through a scene.
+function worn(pairs) {
+  const things = pairs.map(([material, other]) => Object.create(known.get(material).mesh, { material: { value: other } }));
+  return { traverse: (fn) => things.forEach(fn), traverseVisible() {} };
 }

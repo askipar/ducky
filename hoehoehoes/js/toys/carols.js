@@ -7,14 +7,14 @@
 // The slider in the strip makes him slower or faster and leaves the pitch alone.
 //
 // Tunes and words are so old that they belong to everybody. The arrangements were written for him.
-import * as THREE from "../../vendor/three/build/three.module.js";
 import { frame, now } from "../clock.js";
 import { borrowHands, under } from "../input.js";
 import { TAU } from "../signal.js";
-import { duck, mixer, onSound, play, prepare } from "../sound.js";
-import { chaseLights, houseLight, onScreen, quality } from "../stage.js";
-import { AHEAD, asked, busy, calm, CODES, hit, isReady, LADDER, Player, readyBand, SPOTS, spotAt, tone } from "./instrument.js";
-import { caption, chip, choices, dock } from "./tray.js";
+import { mixer, onSound, play, prepare } from "../sound.js";
+import { chaseLights, houseLight, quality } from "../stage.js";
+import { bareHead } from "./barehead.js";
+import { AHEAD, asked, busy, calm, CODES, hit, isReady, LADDER, overShorts, Player, readyBand, SPOTS, spotAt, subtitle, tone } from "./instrument.js";
+import { chip, choices, dock } from "./tray.js";
 
 const { abs, atan2, cos, exp, floor, hypot, log2, max, min, PI, round, sign, sin } = Math;
 const BY = "carols";
@@ -479,16 +479,20 @@ function finish(at) {
 }
 
 // After all four of them somebody has to clap, so he does it himself: the two halves of his chest are as good as hands.
-const CLAPS = 26;
+const CLAPS = 17;
 function applaud() {
   const from = now() + 0.1;
   state.played.clear();
-  hold({ nod: 0.04, bow: 0.02, rise: 0.01 });
-  for (let k = 0, at = from; k < CLAPS; k++, at += 0.075 + 0.02 * sin(9 * k) + 0.0022 * k) {
+  hold({ nod: -0.08, bow: -0.03, rise: 0.012 });
+  // with thanks to both sides of the house
+  later(from + 0.6, () => hold({ look: 0.28, nod: -0.02, tilt: 0.03 }));
+  later(from + 1.6, () => hold({ look: -0.28, nod: -0.02, tilt: -0.03 }));
+  for (let k = 0, at = from; k < CLAPS; k++, at += 0.135 + 0.02 * sin(9 * k) + 0.003 * k) {
     const loud = min(1, 0.45 + 0.08 * k) * (1 - 0.6 * max(0, k / CLAPS - 0.6)), when = at;
     later(when - 0.1, () => {
       play("slap", { by: BY, at: when, gain: 0.3 * loud, rate: 1.5 + 0.12 * sin(5 * k), pan: k % 2 ? 0.3 : -0.3 });
-      hit(BY, k % 2 ? "pec_L" : "pec_R", 1.1 * loud, when);
+      hit(BY, k % 2 ? "pec_L" : "pec_R", 2 * loud, when);
+      if (k % 4 === 2) hit(BY, "belly_low", 0.45 * loud, when);
     });
   }
   later(from + 2.9, () => hold({ bow: 0.17, nod: 0.3 }));
@@ -503,19 +507,17 @@ function applaud() {
 
 // ---- the words, and the bell that bounces along
 
-// Where there is room the words stand in the strip, beside the songs; else they are the page's caption.
+// Where there is room the words stand in the strip, beside the songs; else they are the page's caption. The bell hops this high
+// over them.
+const LEAP_PX = 36;
 const ROOMY = "(orientation: landscape) and (min-width: 64em) and (min-height: 30em), (orientation: portrait) and (min-width: 35em)", roomy = matchMedia(ROOMY);
 function tell(text, seconds) {
   const { line, strip: { sheet } } = state, inStrip = roomy.matches;
   if (line?.inStrip !== inStrip) line?.drop();
   if (!inStrip) {
-    const { drop } = caption(text, { seconds }), shown = document.getElementById("caption"), box = shown.getBoundingClientRect();
-    // nothing is written on the shorts: where the page has its captions there, he sings without words, and where the bell
-    // would hop across them, without the bell
-    if (overShorts(box)) {
-      drop();
-      shown.hidden = true;
-    }
+    // where the page has its captions in front of the shorts he sings without words, and where the bell would hop across them,
+    // without the bell
+    const { drop, box } = subtitle(text, seconds);
     return { drop, inStrip, hops: !overShorts(box, LEAP_PX) };
   }
   const words = document.createElement("span"), drop = () => words.remove();
@@ -524,13 +526,6 @@ function tell(text, seconds) {
   words.animate({ opacity: [0.3, 1] }, 160);
   if (seconds < Infinity) later(now() + seconds, drop);
   return { drop, inStrip, hops: true };
-}
-
-// Whether words, and what hops so many pixels above them, are in front of the shorts, which reach from the belt to the hem.
-const SHORTS = [new THREE.Vector3(-0.29, -0.45, 0.2), new THREE.Vector3(0.29, -0.62, 0.2)], LEAP_PX = 36;
-function overShorts({ left, right, top, bottom }, leap = 0) {
-  const [from, to] = SHORTS.map((corner) => onScreen(corner, new THREE.Vector2()));
-  return left < to.x && right > from.x && top - leap < to.y && bottom > from.y;
 }
 
 function showLine(k) {
@@ -668,7 +663,11 @@ function give(size) {
   const at = now(), { hand, known, started, over } = state, since = at - hand.gave;
   if (since < GAP_S) return;
   hand.gave = at;
-  state.sparks = calm.matches ? [] : Array.from({ length: 9 }, (_, k) => ({ x: hand.tip.x, y: hand.tip.y, vx: 130 * cos(0.7 * k + at), vy: 130 * sin(0.7 * k + at) - 60, left: 1 }));
+  // some fly far and some hardly at all, or they are a ring of dots
+  state.sparks = calm.matches ? [] : Array.from({ length: 9 }, (_, k) => {
+    const way = 2.4 * k + at, fast = 40 + 130 * ((0.38 * k + at) % 1);
+    return { x: hand.tip.x, y: hand.tip.y, vx: fast * cos(way), vy: fast * sin(way) - 50, left: 1 - 0.3 * ((0.62 * k) % 1) };
+  });
   state.force += 0.7 * (clamp(0.5 + 0.9 * size / min(innerWidth, innerHeight, 640), 0.55, 1.25) - state.force);
   state.him.push(0, 0.5);
   if (!started || over) return;
@@ -712,7 +711,82 @@ function wait(at) {
 
 // ---- the baton
 
-const STICK_PX = 104, WHIP = 34, TRAIL_S = 0.42;
+const STICK_PX = 104, WHIP = 34, TRAIL_S = 0.42, SPARKS_S = 0.45;
+// The trail is a ribbon of light with a bright middle: how far each of the two goes to either side, pixels, and how bright it is.
+// Its pieces fade from one to the next.
+const RIBBONS = [[5, 0.10], [1.7, 0.42]], PIECES = 8;
+// From the side of the stick and of its cork that has the light, the left one, to the other.
+const WHITE = ["#fffaf0", "#f3e7d0", "#b9a17c", "#8a7253", "#b3966e"], CORK = ["#cf9760", "#e6b47c", "#a86d3c", "#673a1b", "#8f5a30"];
+
+function drawTrail(pen, trail) {
+  const last = trail.length - 1, way = trail.map((_, i) => {
+    const a = trail[max(0, i - 1)], b = trail[min(last, i + 1)], long = hypot(b.x - a.x, b.y - a.y) || 1;
+    return [(a.y - b.y) / long, (b.x - a.x) / long];
+  });
+  for (const [far, bright] of RIBBONS) {
+    // it leaves the tip as thin as that is, and gets thinner again toward its end
+    const rim = trail.map(({ x, y, left }, i) => {
+      const wide = far * left * min(1, 0.3 + 5 * (1 - left));
+      return [x + wide * way[i][0], y + wide * way[i][1], x - wide * way[i][0], y - wide * way[i][1]];
+    });
+    for (let piece = 0; piece < PIECES; piece++) {
+      const from = round(piece / PIECES * last), to = round((piece + 1) / PIECES * last);
+      if (from === to) continue;
+      const light = pen.createLinearGradient(trail[from].x, trail[from].y, trail[to].x, trail[to].y);
+      [from, to].forEach((i, end) => light.addColorStop(end, `rgb(255 200 118 / ${(bright * trail[i].left ** 1.7).toFixed(3)})`));
+      pen.fillStyle = light;
+      pen.beginPath();
+      for (let i = from; i <= to; i++) pen.lineTo(rim[i][0], rim[i][1]);
+      for (let i = to; i >= from; i--) pen.lineTo(rim[i][2], rim[i][3]);
+      pen.fill();
+    }
+  }
+}
+
+// Soft glints that a beat throws off, and that fall.
+function drawSparks(pen, sparks, dt) {
+  for (const one of sparks) {
+    one.left = max(0, one.left - dt / SPARKS_S);
+    one.vy += 320 * dt;
+    one.x += one.vx * dt;
+    one.y += one.vy * dt;
+    const r = 1.2 + 3.2 * one.left, glint = pen.createRadialGradient(one.x, one.y, 0, one.x, one.y, r);
+    glint.addColorStop(0, `rgb(255 240 208 / ${one.left.toFixed(3)})`);
+    glint.addColorStop(0.35, `rgb(255 206 128 / ${(0.55 * one.left).toFixed(3)})`);
+    glint.addColorStop(1, "rgb(255 180 90 / 0)");
+    pen.fillStyle = glint;
+    pen.beginPath();
+    pen.arc(one.x, one.y, r, 0, TAU);
+    pen.fill();
+  }
+}
+
+// The stick, white and thin, and a pear of cork to hold it by. Both throw their shadow on him.
+function drawStick(pen, { x, y }, turned, dots) {
+  const lit = (far, colours) => {
+    const light = pen.createLinearGradient(0, -far, 0, far);
+    colours.forEach((colour, k) => light.addColorStop(k / (colours.length - 1), colour));
+    return light;
+  };
+  Object.assign(pen, { shadowColor: "rgb(20 9 4 / 0.38)", shadowBlur: 12 * dots, shadowOffsetX: 9 * dots, shadowOffsetY: 12 * dots });
+  pen.translate(x, y);
+  pen.rotate(turned);
+  pen.fillStyle = lit(1.8, WHITE);
+  pen.beginPath();
+  pen.moveTo(0, -1.7);
+  pen.lineTo(STICK_PX, -0.6);
+  pen.lineTo(STICK_PX, 0.6);
+  pen.lineTo(0, 1.7);
+  pen.fill();
+  pen.fillStyle = lit(4.6, CORK);
+  pen.beginPath();
+  pen.moveTo(6, -1.8);
+  pen.bezierCurveTo(0, -3, -7, -5.4, -12, -4.2);
+  pen.bezierCurveTo(-16, -3, -16, 3, -12, 4.2);
+  pen.bezierCurveTo(-7, 5.4, 0, 3, 6, 1.8);
+  pen.fill();
+  pen.shadowColor = "transparent";
+}
 
 function drawBaton(dt) {
   const { hand, canvas, sparks } = state;
@@ -736,63 +810,18 @@ function drawBaton(dt) {
     tip.x += tip.vx * h;
     tip.y += tip.vy * h;
   }
-  const long = hypot(tip.x - hand.x, tip.y - hand.y) || 1, ux = (tip.x - hand.x) / long, uy = (tip.y - hand.y) / long, endX = hand.x + ux * STICK_PX, endY = hand.y + uy * STICK_PX;
+  const turned = atan2(tip.y - hand.y, tip.x - hand.x);
 
-  if (hand.leads) trail.push({ x: endX, y: endY, left: 1 });
   for (const one of trail) one.left -= dt / TRAIL_S;
   while (trail[0]?.left <= 0) trail.shift();
+  if (hand.leads) trail.push({ x: hand.x + STICK_PX * cos(turned), y: hand.y + STICK_PX * sin(turned), left: 1 });
   pen.globalCompositeOperation = "lighter";
-  pen.lineCap = "round";
-  if (quality < 3 && !calm.matches) {
-    for (let i = 1; i < trail.length; i++) {
-      pen.strokeStyle = `rgb(255 200 110 / ${(0.5 * trail[i].left ** 1.6).toFixed(3)})`;
-      pen.lineWidth = 0.5 + 5 * trail[i].left;
-      pen.beginPath();
-      pen.moveTo(trail[i - 1].x, trail[i - 1].y);
-      pen.lineTo(trail[i].x, trail[i].y);
-      pen.stroke();
-    }
-  }
-  for (const one of sparks) {
-    one.left -= dt / 0.45;
-    one.vy += 320 * dt;
-    one.x += one.vx * dt;
-    one.y += one.vy * dt;
-    const r = 5 * max(0, one.left);
-    pen.strokeStyle = `rgb(255 226 160 / ${max(0, one.left).toFixed(3)})`;
-    pen.lineWidth = 1.5;
-    pen.beginPath();
-    pen.moveTo(one.x - r, one.y);
-    pen.lineTo(one.x + r, one.y);
-    pen.moveTo(one.x, one.y - r);
-    pen.lineTo(one.x, one.y + r);
-    pen.stroke();
-  }
+  if (quality < 3 && !calm.matches) drawTrail(pen, trail);
+  drawSparks(pen, sparks, dt);
   state.sparks = sparks.filter(({ left }) => left > 0);
-
-  // the stick, thin at its tip, and a cork to hold it by
   pen.globalCompositeOperation = "source-over";
   pen.globalAlpha = state.baton;
-  const ivory = pen.createLinearGradient(hand.x, hand.y, endX, endY), cork = pen.createRadialGradient(hand.x - 3, hand.y - 3, 1, hand.x, hand.y, 12);
-  ivory.addColorStop(0, "#d9c39a");
-  ivory.addColorStop(1, "#fffaf0");
-  cork.addColorStop(0, "#f0bd84");
-  cork.addColorStop(1, "#8c5322");
-  pen.shadowColor = "rgb(12 7 4 / 0.7)";
-  pen.shadowBlur = 5 * dots;
-  pen.shadowOffsetY = 2 * dots;
-  pen.fillStyle = ivory;
-  pen.beginPath();
-  pen.moveTo(hand.x - 2.2 * uy, hand.y + 2.2 * ux);
-  pen.lineTo(endX - 0.8 * uy, endY + 0.8 * ux);
-  pen.lineTo(endX + 0.8 * uy, endY - 0.8 * ux);
-  pen.lineTo(hand.x + 2.2 * uy, hand.y - 2.2 * ux);
-  pen.fill();
-  pen.fillStyle = cork;
-  pen.beginPath();
-  pen.ellipse(hand.x - 4 * ux, hand.y - 4 * uy, 13, 7, atan2(uy, ux), 0, TAU);
-  pen.fill();
-  pen.shadowColor = "transparent";
+  drawStick(pen, hand, turned, dots);
   pen.globalAlpha = 1;
 }
 
@@ -800,8 +829,9 @@ function drawBaton(dt) {
 
 const STYLE = `
 .carols { display: grid; gap: 0.25rem; width: 28rem; max-width: 100%; }
-.carols .speed { display: grid; grid-template-columns: 1fr 6.5rem; align-items: center; gap: 0.5rem; height: 1.75rem; padding: 0 0.375rem 0 0.25rem; }
-.carols output { color: var(--lamp); font: italic var(--serif); line-height: 1; text-align: right; white-space: nowrap; }
+.carols .speed { display: grid; grid-template-columns: auto 1fr 6.5rem; align-items: center; gap: 0.5rem; height: 1.75rem; padding: 0 0.375rem 0 0.25rem; }
+.carols .speed :is(span, output) { font: italic var(--serif); line-height: 1; white-space: nowrap; }
+.carols output { color: var(--lamp); text-align: right; }
 .carols input[type="range"] { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 100%; height: 1.75rem; margin: 0; border-radius: 1rem; background: none; cursor: pointer; touch-action: none; }
 .carols input[type="range"]::-webkit-slider-runnable-track { height: 0.3125rem; border-radius: 1rem; background: linear-gradient(90deg, rgb(255 236 210 / 0.12), #ffc46e); }
 .carols input[type="range"]::-moz-range-track { height: 0.3125rem; border-radius: 1rem; background: linear-gradient(90deg, rgb(255 236 210 / 0.12), #ffc46e); }
@@ -839,7 +869,7 @@ function controls() {
     if (e.target.matches("input") && e.target.closest("label").textContent === state.song.name) begin(state.song.name);
   });
   const sheet = Object.assign(document.createElement("p"), { className: "sheet", role: "status" });
-  const speed = Object.assign(document.createElement("label"), { className: "speed", innerHTML: '<input type="range" min="-1" max="1" step="0.05" value="0" aria-label="Speed"><output></output>' }), [input, output] = speed.children;
+  const speed = Object.assign(document.createElement("label"), { className: "speed", innerHTML: '<span>Speed</span><input type="range" min="-1" max="1" step="0.05" value="0" aria-label="Speed"><output></output>' }), [, input, output] = speed.children;
   const show = (power) => {
     const [, name] = SPEEDS.find(([to]) => power <= to);
     if (output.textContent === name) return;
@@ -854,6 +884,8 @@ function controls() {
     if (state.started && !state.hand.leads) goOn(state.speed, { at: now() + AHEAD });
   });
   show(0);
+  // for tray.js: the letters are this strip's own while it is the one to be seen
+  whole.dataset.letters = "";
   whole.append(menu, speed, sheet);
   return Object.assign(whole, {
     sheet,
@@ -871,6 +903,8 @@ function controls() {
 
 let endSound = null;
 const LEAD_S = 0.75, LONGEST_WAIT_S = 4, HINT = "Tap him to join in, or drag to conduct.";
+// How loud the band is while he laughs.
+const UNDER_LAUGH = 0.5;
 
 // Gets ready for a song. It starts once he has taken a breath, and has the sounds that he needs.
 function begin(name) {
@@ -898,15 +932,15 @@ function tryToStart(at) {
   later(from, () => hold());
 }
 
-export function start() {
+export function start(stage) {
   const layer = Object.assign(document.createElement("div"), { innerHTML: `<style>${STYLE}</style><canvas hidden></canvas>` }), canvas = layer.lastChild;
   layer.style.cssText = "position: fixed; inset: 0; pointer-events: none;";
   canvas.style.cssText = "position: absolute; inset: 0; width: 100%; height: 100%;";
   document.getElementById("ui").before(layer);
   const hand = { id: null, leads: false, x: 0, y: 0, tip: { x: 0, y: 0, vx: 0, vy: 0 }, trail: [], strain: 0, stuck: null, next: null, left: -Infinity };
-  Object.assign(state, { him: new Player(BY), layer, canvas, hand, strip: controls(), played: new Set(), moves: {}, sparks: [], baton: 0, force: 1, speed: 1, eased: 0, line: null, offer: null });
+  Object.assign(state, { him: new Player(BY, UNDER_LAUGH), layer, canvas, hand, strip: controls(), played: new Set(), moves: {}, sparks: [], baton: 0, force: 1, speed: 1, eased: 0, line: null, offer: null });
   dock(BY, state.strip);
-  duck(BY, 0.25);
+  bareHead(BY, stage);
   borrowHands(BY, hands);
   addEventListener("keydown", keyDown);
   addEventListener("resize", measureAgain);
@@ -958,6 +992,10 @@ export function update(dt) {
   sing(s);
   if (!calm.matches) chaseLights(BY, song.dance === "lullaby" ? 0.25 : 0.5, turns / quick);
   if (secondAt(at) >= known.end) finish(at);
+}
+
+export function laugh() {
+  state.him.laugh();
 }
 
 // The replay has the stage: the song waits until it is over.

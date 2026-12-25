@@ -2,16 +2,17 @@
 // glass bend it, which in the middle is not at all, so that fingers still find him where they see him; over that lie the
 // reflections of the studio. Outside stand the table and the brass base, photographs taken by model/toys/snowglobe.py.
 //
-//   const glass = await openGlass(by, wanted)   puts it on the stage, out of sight, or nothing if wanted() is no longer true when its
+//   const glass = await openGlass(by, wanted)   its sheet is for the stage, with addOver; nothing if wanted() is no longer true when its
 //                                       photographs are there
 //   glass.show(share)                   0 as if there were no globe, 1 all of it
 //   glass.move(x, y, roll)              the globe is so far from its place, metres, and leans so far to the left, radians
 //   glass.bubble(turn)                  the bubble of air is so far from the top, radians
 //   glass.fog(x, y, wide, much)         somebody breathed on it from inside
 //   glass.look()                        before every picture
+//   glass.plain()                       from now on without what only good devices have time for
 //   glass.close()                       lets go of the photographs
 import * as THREE from "../../../vendor/three/build/three.module.js";
-import { addOver, seeThrough } from "../../layers.js";
+import { seeThrough } from "../../layers.js";
 import { GLOSS_CODE, LAMP_CODE, lamps } from "../../lamps.js";
 import { camera, house, quality, renderer, sideways, view } from "../../stage.js";
 import { GLOBE } from "./globe.js";
@@ -43,8 +44,12 @@ vec3 over(vec3 a, vec3 b) { return 1.0 - (1.0 - a) * (1.0 - b); }
 // and the glass squeezes the outermost third of the scene into the rim.
 float bent(float h) { return h + 0.33 * pow(1.0 - sqrt(max(1.0 - h * h, 0.0)), 2.77); }
 vec2 onCanvas(vec2 place) { return ((place - vec2(uSideways, uView.w)) / uView.z + uView.xy) / uCanvas; }
-// The picture inside, and beyond its border the same again as in a mirror: a ball wider than the window shows more than there is.
-vec3 seen(vec2 p) { return texture2D(uSeen, 1.0 - abs(1.0 - abs(onCanvas(MIDDLE.xy + p * uRound)))).rgb; }
+// The picture inside. A ball wider than the window shows more than there is: a bend by more than a third of the way from here to the
+// window's edge gives way, so that it never gets past it, and nothing is stretched to more than three times its size.
+vec3 seen(vec2 p) {
+  vec2 here = gl_FragCoord.xy / uCanvas, off = onCanvas(MIDDLE.xy + p * uRound) - here, room = max(mix(here, 1.0 - here, step(0.0, off)), 1e-4), far = abs(off) / room;
+  return texture2D(uSeen, here + sign(off) * room * mix(far, 2.0 / 3.0 - 1.0 / (9.0 * max(far, vec2(1e-4))), step(1.0 / 3.0, far))).rgb;
+}
 
 vec4 photo(sampler2D map, vec4 at, vec2 place) {
   return texture2D(map, vec2((place.x - at.x) / (at.y - at.x), (at.w - place.y) / (at.w - at.z)));
@@ -168,7 +173,6 @@ export async function openGlass(by, wanted) {
   sheet.frustumCulled = false;
   sheet.visible = false;
   sheet.renderOrder = 1150;
-  addOver(by, sheet);
   return {
     sheet,
     show: (share) => { uniforms.uShow.value = share; sheet.visible = share > 0; },
@@ -181,6 +185,10 @@ export async function openGlass(by, wanted) {
       uniforms.uTime.value = performance.now() / 1000 % 100;
       const far = camera.position.z - GLOBE.middle[2];
       uniforms.uRound.value = radius * far / Math.sqrt(far * far - radius * radius);
+    },
+    plain() {
+      delete sheet.material.defines.FINE;
+      sheet.material.needsUpdate = true;
     },
     close,
   };

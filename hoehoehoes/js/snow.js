@@ -12,6 +12,8 @@
 //     dry(share)             and dries him
 //     amount(where), wetness(where)   how much there is on average
 //     thickest(where)        [x, y, z] of a place at rest where much of it lies, or null: whereIs of physics.js knows where that is now
+//   surveyed()   the work that the first snow of a visit costs, a tenth of a second and more, for whoever wants to do it ahead in small
+//                pieces: a generator that rests after each of them
 import * as THREE from "../vendor/three/build/three.module.js";
 import { switchOff, switchOn } from "./extras.js";
 import { plain } from "./pick.js";
@@ -28,6 +30,8 @@ export const PLACES = {
   shoulder_R: [-0.33, -0.09, 0.05, 0.25], chest_R: [-0.24, 0, -0.07, 0.08], arm_R: [-0.52, -0.26, -0.62, 0.05],
 };
 const SOFT = 0.03, BEARD_LIES = 0.6, BEARD_Z = 0.19, BACK = -0.3;
+// The survey rests after so many cells.
+const PIECE = 4000;
 // What is left when the toys are gone melts this fast, a second, and dries this fast.
 const THAWS = 5, DRIES = 1.6;
 
@@ -45,39 +49,47 @@ const X = (i) => LEFT + (i % WIDE + 0.5) * CELL, Y = (i) => LOW + (Math.floor(i 
 const smooth = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 
 // For each cell: how far up the skin or cloth faces there, how far in front it is, and a grain that makes the snow uneven.
-function survey() {
-  [lies, depth, grain] = [0, 1, 2].map(() => new Float32Array(WIDE * TALL));
-  depth.fill(-1);
+export function* surveyed() {
+  if (lies) return;
+  const [up, front, uneven] = [0, 1, 2].map(() => new Float32Array(WIDE * TALL)), found = {};
+  front.fill(-1);
   for (const mesh of [parts.body, parts.hat, parts.trim_core]) {
     if (!mesh) continue;
     const place = plain(mesh.geometry.attributes.position), faces = plain(mesh.geometry.attributes.normal);
+    yield;
     for (let j = 0; j < place.length; j += 3) {
       const i = Math.floor((place[j] - LEFT) / CELL) + WIDE * Math.floor((place[j + 1] - LOW) / CELL);
       // his back does not count where no point of his front is in a cell: a neighbour's value fills that below
-      if (!(place[j + 2] > (depth[i] ?? Infinity)) || faces[j + 2] < BACK) continue;
-      depth[i] = place[j + 2];
-      lies[i] = Math.max(0, faces[j + 1]);
+      if (!(place[j + 2] > (front[i] ?? Infinity)) || faces[j + 2] < BACK) continue;
+      front[i] = place[j + 2];
+      up[i] = Math.max(0, faces[j + 1]);
     }
+    yield;
   }
   // cells between the points of the mesh take after their neighbours
   for (let pass = 0; pass < 3; pass++) {
-    const was = depth.slice();
+    const was = front.slice();
     for (let i = WIDE + 1; i < was.length - WIDE - 1; i++) {
+      if (i % PIECE === 0) yield;
       if (was[i] > -1) continue;
       const near = [i - 1, i + 1, i - WIDE, i + WIDE].reduce((best, k) => (was[k] > was[best] ? k : best));
-      if (was[near] > -1) [depth[i], lies[i]] = [was[near], lies[near]];
+      if (was[near] > -1) [front[i], up[i]] = [was[near], up[near]];
     }
   }
   const [x0, x1, y0, y1] = PLACES.beard;
-  for (let i = 0; i < lies.length; i++) {
+  for (let i = 0; i < up.length; i++) {
+    if (i % PIECE === 0) yield;
     const x = X(i), y = Y(i);
-    if (Math.hypot((x - (x0 + x1) / 2) / (x1 - x0), (y - (y0 + y1) / 2) / (y1 - y0)) < 0.5) [lies[i], depth[i]] = [Math.max(lies[i], BEARD_LIES), Math.max(depth[i], BEARD_Z)];
-    if (y < BELT && Math.abs(x) < HIPS) lies[i] = 0;
-    grain[i] = 0.55 + 0.9 * lumps(x * 45 + 7, y * 45 + 3) * (0.6 + 0.8 * lumps(x * 130, y * 130));
+    if (Math.hypot((x - (x0 + x1) / 2) / (x1 - x0), (y - (y0 + y1) / 2) / (y1 - y0)) < 0.5) [up[i], front[i]] = [Math.max(up[i], BEARD_LIES), Math.max(front[i], BEARD_Z)];
+    if (y < BELT && Math.abs(x) < HIPS) up[i] = 0;
+    uneven[i] = 0.55 + 0.9 * lumps(x * 45 + 7, y * 45 + 3) * (0.6 + 0.8 * lumps(x * 130, y * 130));
   }
-  masks = Object.fromEntries(Object.entries(PLACES).map(([name, [x0, x1, y0, y1]]) => [name, listed((x, y) => (
-    smooth((x - x0) / SOFT + 0.5) * smooth((x1 - x) / SOFT + 0.5) * smooth((y - y0) / SOFT + 0.5) * smooth((y1 - y) / SOFT + 0.5)))]));
-  masks.all = listed(() => 1);
+  for (const [name, [x0, x1, y0, y1]] of Object.entries(PLACES)) {
+    yield;
+    found[name] = listed(up, (x, y) => smooth((x - x0) / SOFT + 0.5) * smooth((x1 - x) / SOFT + 0.5) * smooth((y - y0) / SOFT + 0.5) * smooth((y1 - y) / SOFT + 0.5));
+  }
+  found.all = listed(up, () => 1);
+  [lies, depth, grain, masks] = [up, front, uneven, found];
 }
 
 // Even hills between random heights, the same on every visit.
@@ -87,10 +99,10 @@ function lumps(x, y) {
   return (high(i, j) * (1 - s) + high(i + 1, j) * s) * (1 - t) + (high(i, j + 1) * (1 - s) + high(i + 1, j + 1) * s) * t;
 }
 
-function listed(share) {
+function listed(up, share) {
   const cells = [], shares = [];
-  for (let i = 0; i < lies.length; i++) {
-    const s = lies[i] > 0 ? share(X(i), Y(i)) : 0;
+  for (let i = 0; i < up.length; i++) {
+    const s = up[i] > 0 ? share(X(i), Y(i)) : 0;
     if (s > 0.01) {
       cells.push(i);
       shares.push(s);
@@ -168,7 +180,7 @@ const handle = {
 };
 
 export function snowOn(by) {
-  if (!lies) survey();
+  for (const work = surveyed(); !work.next().done;);
   if (!picture) {
     picture = new THREE.DataTexture(new Uint8Array(2 * WIDE * TALL), WIDE, TALL, THREE.RGFormat);
     picture.minFilter = picture.magFilter = THREE.LinearFilter;

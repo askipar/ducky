@@ -12,7 +12,7 @@ import { countFrame, findPace, keepPace } from "./pace.js";
 import { advance, attach, onBoink, onJiggle, onLaugh, onSlap } from "./physics.js";
 import { showLoading } from "./progress.js";
 import { playBoink, playLaugh, playSlap, ringBell } from "./sound.js";
-import { camera, easeZoom, renderer, scene } from "./stage.js";
+import { camera, easeZoom, renderer, scene, shadersFor } from "./stage.js";
 import { isPlaying, openToys, tell } from "./toys.js";
 
 // Optional looks and toys: one import a line. Each gives itself to the register; toys.js says how.
@@ -28,7 +28,7 @@ const nextFrame = () => new Promise(requestAnimationFrame);
 // Makes the shaders ready without holding up the page, and draws nothing until they are.
 async function build() {
   ready = false;
-  await renderer.compileAsync(scene, camera);
+  await shadersFor(scene);
   ready = true;
 }
 
@@ -49,7 +49,7 @@ async function open() {
   showLoading(1);
   lightsUp();
   keepPace();
-  openToys({ ...files, scene, camera, renderer, prepare: (object) => renderer.compileAsync(object, camera, scene) });
+  openToys({ ...files, scene, camera, renderer, prepare: shadersFor });
 }
 
 // What a toy does to him is seen and heard, but not counted: the totals are what people do to him.

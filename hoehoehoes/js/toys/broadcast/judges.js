@@ -14,7 +14,7 @@
 //   panel.leave()             takes them away
 import * as THREE from "../../../vendor/three/build/three.module.js";
 import { addOver } from "../../layers.js";
-import { camera, house, renderer, scene } from "../../stage.js";
+import { house, renderer, shadersFor } from "../../stage.js";
 
 const COUNT = 5, PICTURE = "toys/judges.avif", ABOUT = "toys/judges.json";
 // How large a judge's picture is, and where the middle of the card's lower edge is on it, in millimetres.
@@ -23,7 +23,7 @@ const WIDE = 178, TALL = 488, ACROSS = 89, DOWN = 188, CARD = { wide: 150, tall:
 const CELL = [256, 300], PAPER = "#cfcfcf", PAPER_LIGHT = ((0xcf / 255 + 0.055) / 1.055) ** 2.4;
 // Who is drawn after whom: the outer ones stand behind. (Read the other way round it is the same.)
 const ORDER = [0, 1, 4, 3, 2];
-const BELOW = 1.12, SWAY = 0.05;
+const BELOW = 1.12, SWAY = 0.05, SHADE = 0.5;
 
 const VERTEX = `
 attribute vec2 aWho;
@@ -42,17 +42,27 @@ uniform sampler2D uPicture, uWriting;
 uniform float uScale;
 varying vec2 vAt, vCard;
 varying float vWho, vShown;
+// How much light they keep from what is close behind them, more of it away from the lamp at the upper left: soft, and less
+// toward the sides of the picture, where it would be cut off.
+float shadeOf() {
+  vec2 mm = vec2(${(1 / WIDE / COUNT).toFixed(6)}, ${(0.5 / TALL).toFixed(6)}), low = vec2(vWho / ${COUNT}.0, 0.504) + 3.0 * mm, high = vec2((vWho + 1.0) / ${COUNT}.0 - 3.0 * mm.x, 0.995), at = vAt + vec2(0.0, 0.5) - vec2(3.5, 6.0) * mm;
+  float sum = textureLod(uPicture, clamp(at, low, high), 3.0).g;
+  for (int i = 0; i < 4; i++) sum += textureLod(uPicture, clamp(at + vec2(i < 2 ? 7.0 : -7.0, i % 2 == 0 ? 7.0 : -7.0) * mm, low, high), 3.0).g;
+  float side = abs(fract(vAt.x * ${COUNT}.0) - 0.5);
+  return ${SHADE.toFixed(2)} * sum / 5.0 * (1.0 - smoothstep(0.44, 0.5, side));
+}
 void main() {
-  float cover = texture2D(uPicture, vAt + vec2(0.0, 0.5)).g * vShown;
-  if (cover < 0.004) discard;
+  float cover = texture2D(uPicture, vAt + vec2(0.0, 0.5)).g * vShown, whole = cover + (1.0 - cover) * shadeOf() * vShown;
+  if (whole < 0.004) discard;
   vec3 light = texture2D(uPicture, vAt).rgb;
   light *= light * uScale;
   vec2 most = abs(vCard - 0.5);
   // (Judge Five's mitten, in front of an old card, is far darker than paper)
   if (max(most.x, most.y) < 0.5) light *= mix(vec3(1.0), texture2D(uWriting, vec2((vWho + vCard.x) / ${COUNT}.0, vCard.y)).rgb / ${PAPER_LIGHT.toFixed(4)}, smoothstep(0.07, 0.20, light.g));
-  gl_FragColor = vec4(light, cover);
+  gl_FragColor = vec4(light, whole);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  gl_FragColor.rgb *= cover / whole;
 }`;
 
 let pictures = null;
@@ -255,7 +265,7 @@ export class Panel {
     });
     const cards = Object.assign(new THREE.InstancedMesh(strip, look, COUNT), { frustumCulled: false, visible: false });
     renderer.initTexture(this.writing);
-    await renderer.compileAsync(cards, camera, scene);
+    await shadersFor(cards);
     // only now, because nothing may be let go of while its shader is being made
     this.taken = addOver(this.by, cards);
     if (this.gone) this.taken();
@@ -275,7 +285,14 @@ export class Panel {
     pen.clip();
     pen.fillStyle = PAPER;
     pen.fillRect(0, 0, w, h);
+    pen.save();
     HANDS[hand === "upside" ? "old" : hand](pen, hand === "upside" ? hand : text, who, dice(who + 1));
+    pen.restore();
+    // the lamp is at the upper left, and paper is never quite flat
+    const light = pen.createLinearGradient(20, 0, w - 20, h);
+    for (const [at, ink] of [[0, "255 255 255 / 0.13"], [0.35, "255 255 255 / 0.02"], [0.6, "58 40 26 / 0.03"], [1, "58 40 26 / 0.10"]]) light.addColorStop(at, `rgb(${ink})`);
+    pen.fillStyle = light;
+    pen.fillRect(0, 0, w, h);
     pen.restore();
     this.writing.needsUpdate = true;
   }

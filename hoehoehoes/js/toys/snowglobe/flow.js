@@ -13,6 +13,7 @@
 //   flow.blow(dt, winds, share)   winds are functions (x, y, z, push, t) as in world.js; so much of them gets through the glass
 //   flow.step(dt, fall)        fall is how things fall in the globe now, [x, y, z] in metres per second squared
 //   flow.at(x, y, z, out)      how fast the water goes there, metres per second; flow.fastest is where it goes fastest
+//   flow.after(other)          goes on as another one did, whose cells may be finer; gives itself back
 
 // How strongly a cell full of snow is pulled down: a share of its fall for each flake, for a globe of FLAKES flakes, and how
 // many of them count at the most.
@@ -49,6 +50,13 @@ export class Flow {
   place(i) {
     const { n, size, low } = this;
     return [low[0] + (i % n + 0.5) * size, low[1] + (Math.floor(i / n) % n + 0.5) * size, low[2] + (Math.floor(i / (n * n)) + 0.5) * size];
+  }
+
+  after(other) {
+    const { open, u, v, w } = this, water = [0, 0, 0];
+    for (const i of open) [u[i], v[i], w[i]] = other.at(...this.place(i), water);
+    Object.assign(this, { way: other.way, whirl: other.whirl, lean: other.lean, fastest: other.fastest });
+    return this;
   }
 
   cellAt(x, y, z) {

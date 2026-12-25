@@ -2,11 +2,11 @@
 // goes, and the smoke of a cold two-stroke.
 //
 //   const leaves = makeLeaves(by, many, { frontAt, blows })
-//     leaves.toss(from, way, speed)     lets one go, if there is one left
-//     leaves.move(dt, t, hard)          hard: how hard the jet is, m/s²
+//     leaves.toss(from, way, speed, most)   lets one go, unless so many are about
+//     leaves.move(dt, t, hard)              hard: how hard the jet is, m/s²
 //   const specks = makeSpecks(by, many, blows);   specks.toss(from, way, speed, size, seconds);   specks.move(dt, t)
 //   const smoke = makeSmoke(by, many);   smoke.puff(from, way, size, thick);   smoke.move(dt)
-// hide() of each puts it all out of sight until it is moved again.
+// hide() of each puts it all out of sight until it is moved again. What is drawn is in meshes of the leaves and in mesh of the others.
 import * as THREE from "../../../vendor/three/build/three.module.js";
 import { addFront } from "../../layers.js";
 import { toyMaterial } from "../../look.js";
@@ -65,7 +65,7 @@ export function makeLeaves(by, many, { frontAt, blows }) {
   const meshes = KINDS.map((kind) => {
     const mesh = new THREE.InstancedMesh(leafOf(kind), undefined, per);
     toyMaterial(mesh, "glossy", kind);
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = mesh.visible = false;
     for (let i = 0; i < per; i++) mesh.setMatrixAt(i, nothing);
     addFront(by, mesh);
     return mesh;
@@ -76,8 +76,8 @@ export function makeLeaves(by, many, { frontAt, blows }) {
   const push = vector(), out = vector(), along = vector(), third = vector(), size = vector(), more = new THREE.Quaternion(), basis = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   let on = 0;
 
-  const free = () => {
-    const some = leaves.filter((leaf) => leaf.is === GONE), leaf = some[Math.floor(random() * some.length)];
+  const free = (most) => {
+    const some = leaves.filter((leaf) => leaf.is === GONE), leaf = leaves.length - some.length < most ? some[Math.floor(random() * some.length)] : null;
     if (leaf) leaf.size = 0.85 + 0.35 * random();
     return leaf;
   };
@@ -149,8 +149,9 @@ export function makeLeaves(by, many, { frontAt, blows }) {
   }
 
   return {
-    toss(from, way, speed) {
-      const leaf = free();
+    meshes,
+    toss(from, way, speed, most) {
+      const leaf = free(most);
       if (!leaf) return;
       leaf.is = FLIES;
       leaf.at.copy(from).add(third.set(about(0.02), about(0.02), about(0.02)));
@@ -227,6 +228,7 @@ export function makeSpecks(by, many, blows) {
   const some = Array.from({ length: many }, () => ({ at: vector(), v: vector(), size: 0, left: 0, long: 1 })), push = vector();
   let next = 0;
   return {
+    mesh,
     toss(from, to, speed, size, seconds) {
       const one = some[next = (next + 1) % many];
       one.at.copy(from);
@@ -276,6 +278,7 @@ export function makeSmoke(by, many) {
   const some = Array.from({ length: many }, () => ({ at: vector(), v: vector(), size: 0, thick: 0, age: 9 }));
   let next = 0;
   return {
+    mesh,
     puff(from, to, size, thick) {
       const one = some[next = (next + 1) % many];
       one.at.copy(from);

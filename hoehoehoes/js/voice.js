@@ -14,7 +14,7 @@
 // All return samples from -1 to 1 at the given rate.
 import { dice, ease, hump, level, TAU, wander } from "./signal.js";
 
-const { min, max, exp, sin, cos, sqrt, PI } = Math;
+const { min, max, exp, sin, cos, PI } = Math;
 
 // Where the hollow of his mouth resonates for each vowel, in Hz, as in a man of nearly two metres; and for a hum, when the
 // sound leaves by the nose, how wide those resonances are.

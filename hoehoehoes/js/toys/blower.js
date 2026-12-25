@@ -2,8 +2,8 @@
 // is held. The longer, the harder. It has to be pulled to life first, it labours when it has to work, and it carries leaves.
 //
 // This file is the hands that hold it, the engine and the wind. What it looks like is in blower/machine.js, how he takes it in
-// blower/act.js, what is under his hat in blower/bare.js, leaves, snow and smoke in blower/bits.js, what is heard in
-// blower/noise.js.
+// blower/act.js, leaves, snow and smoke in blower/bits.js, what is heard in blower/noise.js, what is under his hat in
+// barehead.js.
 import * as THREE from "../../vendor/three/build/three.module.js";
 import { frame } from "../clock.js";
 import { offerSound } from "../hud.js";
@@ -11,13 +11,12 @@ import { borrowHands } from "../input.js";
 import { addFront } from "../layers.js";
 import { mass, strike } from "../physics.js";
 import { pose } from "../poses.js";
-import { snowOn } from "../snow.js";
+import { snowNow } from "../snow.js";
 import { channel, play } from "../sound.js";
 import { camera, quality, shading } from "../stage.js";
-import { isOn } from "../toys.js";
 import { wind } from "../world.js";
+import { bareHead } from "./barehead.js";
 import { Act } from "./blower/act.js";
-import { Bare } from "./blower/bare.js";
 import { makeLeaves, makeSmoke, makeSpecks } from "./blower/bits.js";
 import { buildMachine } from "./blower/machine.js";
 import { Noise } from "./blower/noise.js";
@@ -37,7 +36,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 // What he says when it is over and he stands there again as if nothing had happened.
 const REMARKS = ["Merci. I had just combed it.", "Oh la la. A light breeze.", "My neighbour does this. Sundays, seven o'clock.", "The hat lives there now.", "And the gutters, s'il vous plaît?",
-                 "Fine, gusting to ridiculous.", "You missed a leaf.", "I felt nothing. Again?"];
+                 "Fine, gusting to ridiculous.", "You missed a leaf.", "Not a leaf on me. Again?"];
 
 // ---- where he is: how far out the front of him comes at each place, metres, so that the jet knows where it meets him
 
@@ -116,7 +115,9 @@ function place(low, sunk) {
   const { machine, engine, side } = it, z = min(0.60, goal.z + 0.42), left = rayAt(-1, 0, z, spot).x, right = rayAt(1, 0, z, spot).x, wide = ease(0.55, 0.95, (right - left) / 2);
   // aimed low it comes in level, from beside the picture, or its tube would stand up in front of his shorts
   const under = ease(0.12, -0.18, goal.y), out = 0.35 * under * (1 - wide);
-  const x = clamp(goal.x - side * mix(mix(0.30, 0.62, under), 0.58, wide), left + 0.12 - out, right - 0.12 + out), y = max(goal.y - mix(mix(0.50, 0.15, under), 0.36, wide), low + 0.13);
+  // until it runs it stands farther into a narrow window, so that both pulls at its cord are to be seen
+  const near = engine.on ? 0 : 0.18 * (1 - wide) + out * (1 - under);
+  const x = clamp(goal.x - side * mix(mix(0.30, 0.62, under), 0.58, wide), left + 0.12 - out + near, right - 0.12 + out - near), y = max(goal.y - mix(mix(0.50, 0.15, under), 0.36, wide), low + 0.13);
   heavy.goal.set(side * min(side * x, -ASIDE), min(y, goal.y - 0.04), z);
   X.subVectors(goal, heavy.goal).normalize();
   mouth.goal.copy(goal).addScaledVector(X, -GAP - engine.kick);
@@ -258,11 +259,15 @@ function catches() {
   for (const tag of ["L", "R"]) strike(BY, `bell_${tag}`, 0.5);
 }
 
+// It stays drowned until his line has been read, or whoever still holds the button would blow it away. Now and then a cough of
+// smoke tells that finger that it has not been forgotten.
+const DROWNS = 4.4;
 function chokes() {
   const { engine, noise } = it;
-  engine.choked = 1.15;
+  engine.choked = DROWNS;
   noise.once("blower_bang", { take: 1, gain: 0.75, pan: it.pan });
   smokes(4, 1.1);
+  for (const share of [0.4, 0.75]) later(share * DROWNS, () => engine.held && smokes(3, 0.8));
 }
 
 const later = (seconds, act) => it.plan.push([it.time + seconds, act]);
@@ -330,12 +335,12 @@ function flies(dt) {
   // what was in the tube comes out first
   if (blow > 0.12 && it.stuffed) {
     it.stuffed = false;
-    for (let i = 0; i < 0.45 * it.most; i++) later(0.035 * i, () => leaves.toss(mouth.at, X, 4.2));
+    for (let i = 0; i < 0.45 * it.most; i++) later(0.035 * i, () => leaves.toss(mouth.at, X, 4.2, it.most));
     for (let i = 0; i < 0.6 * busy; i++) specks.toss(mouth.at, scattered(0.35), 3.2 + 2.5 * random(), 0.0016 + 0.0020 * random(), 0.7 + 0.5 * random());
   }
   it.owed += dt * blow * busy;
   for (; it.owed > 1; it.owed--) specks.toss(spot.copy(mouth.at).addScaledVector(X, 0.05 * random()), scattered(0.16), 6.5, 0.0009 + 0.0013 * random(), 0.35 + 0.35 * random());
-  if (random() < dt * 1.5 * blow) leaves.toss(mouth.at, X, 5.2);
+  if (random() < dt * 1.5 * blow) leaves.toss(mouth.at, X, 5.2, it.most);
   if (it.snow && blow > 0.2 && struck > 0.5) {
     const litres = it.snow.take([hit.x, hit.y, 0.10], min(0.5, 3 * blow * dt));
     for (let i = 0; i < min(6, 900 * litres); i++) specks.toss(spot.copy(hit).add(Z.set(about(0.08), about(0.08), 0.01)), Z.set(lee.x + about(0.7), lee.y + about(0.7), 0.3 + 0.4 * random()), 1.6 + random(), 0.002 + 0.0025 * random(), 0.8);
@@ -417,11 +422,13 @@ export async function start(stage) {
   await stage.prepare(machine.whole);
   if (mine !== asked) return machine.away();
   if (!front) survey(stage.parts);
-  const most = MOST[quality], busy = BUSY[quality], noise = new Noise(BY);
+  const noise = new Noise(BY), leaves = makeLeaves(BY, MOST[0], { frontAt, blows }), specks = makeSpecks(BY, 2 * BUSY[0], blows), smoke = makeSmoke(BY, 18);
+  // the smoke comes with the first cough, the leaves with the first jet, and his hat goes later still: their shaders are made now
+  for (const one of [smoke.mesh, specks.mesh, ...leaves.meshes]) stage.prepare(one);
+  bareHead(BY, stage);
   it = {
-    machine, noise, most, busy, side: 1, jerk: { at: 0, v: 0 }, fuel: { at: 0, v: 0 }, struck: 1, pan: -0.3, cord: null, owed: 0, stuffed: true, bare: new Bare(stage.parts, most / MOST[0]), time: 0, plan: [], line: null, snow: null,
+    machine, noise, leaves, specks, smoke, most: 0, busy: 0, side: 1, jerk: { at: 0, v: 0 }, fuel: { at: 0, v: 0 }, struck: 1, pan: -0.3, cord: null, owed: 0, stuffed: true, time: 0, plan: [], line: null, snow: null,
     engine: { speed: 0, on: false, held: false, since: 0, choked: 0, shake: 0, kick: 0, angle: 0, blow: 0, load: 0 },
-    leaves: makeLeaves(BY, most, { frontAt, blows }), specks: makeSpecks(BY, 2 * busy, blows), smoke: makeSmoke(BY, 18),
     act: new Act(BY, {
       popped: () => {
         noise.once("whoosh", { gain: 0.5, rate: 1.5 });
@@ -460,7 +467,6 @@ export function stop() {
   removeEventListener("blur", letGo);
   it?.line?.drop();
   it?.noise.hush();
-  it?.bare.away();
   it?.machine.away();
   it = button = finger = null;
   pressed = aim.known = false;
@@ -486,6 +492,7 @@ export function update(dt, his) {
   if (!it || !his) return;
   const { engine, act, noise, plan } = it;
   it.time += his;
+  [it.most, it.busy] = [MOST[quality], BUSY[quality]];
   for (const cue of plan.filter(([at]) => at <= it?.time)) {
     if (!plan.includes(cue)) continue;
     plan.splice(plan.indexOf(cue), 1);
@@ -499,9 +506,7 @@ export function update(dt, his) {
   act.feel(his, { blow: engine.blow, way, struck, high, mouth: mouth.at, drops: engine.choked > 0 });
   if (act.aloft && engine.held && act.hat.since > 1.75 && engine.choked < 0) chokes();
   tail(his);
-  it.bare.show(act.open);
-  it.bare.blow(his, frame.to, act.push * (act.aloft ? 1 : 0.5), lee);
-  if (isOn("snowglobe")) it.snow ??= snowOn(BY);
+  it.snow = snowNow();
   flies(his);
   it.pan = clamp(0.8 * heavy.at.x, -0.6, 0.6);
   noise.run({ speed: engine.speed, blow: engine.blow, load: engine.load, flap: engine.blow * struck * (0.35 + 0.65 * ease(0.45, 0.85, high)), pan: it.pan });

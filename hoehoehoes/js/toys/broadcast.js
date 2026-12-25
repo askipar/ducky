@@ -2,7 +2,7 @@
 // box who talk about it in the captions, and at the end five judges who hold up their marks in knitted mittens. replay.js runs
 // the film and the camera, and its head says when it calls these and what facts and timeline are.
 //
-//   ready()                fetches the judges and makes the wipe. Call it when a replay is offered; a promise that never fails
+//   ready(stage)           fetches the judges and makes the wipe. Call it when a replay is offered; a promise that never fails
 //   show(facts, timeline)  returns { seconds, update(dt, now), end(skipped) }
 //
 // The wipe covers all of the window from 0.12 s before `cut` until 0.12 s after it and comes in for half a second before that;
@@ -12,12 +12,14 @@
 // captions are under the numbers during the film and under the hem in the finale, the strap is over his belt and leaves at `hit`,
 // the judges are on either side of him, and the final mark is where the numbers were.
 //
-// What is said is in broadcast/lines.js, the judges are in broadcast/judges.js, the wipe is broadcast/ribbon.js and the strap
-// broadcast/strap.js.
-import { handsOff } from "../physics.js";
+// What is said is in broadcast/lines.js, the judges are in broadcast/judges.js, the wipe is broadcast/ribbon.js, the strap
+// broadcast/strap.js, and what is heard of the hall broadcast/hall.js.
+import { handsOff, strike } from "../physics.js";
 import { pose } from "../poses.js";
 import { play, prepare } from "../sound.js";
 import { isPlaying, onReturn } from "../toys.js";
+import { bareHead } from "./barehead.js";
+import "./broadcast/hall.js";
 import { Panel, closeJudges, openJudges } from "./broadcast/judges.js";
 import * as LINES from "./broadcast/lines.js";
 import { Ribbon } from "./broadcast/ribbon.js";
@@ -155,12 +157,18 @@ class Script {
 
 // ---- a show
 
-function scriptOf(facts, { cut, hit, freeze, thaw, cards }) {
+// How loud the hall is as they talk, and as they hold their breath.
+const MURMUR = 0.09, HUSH = 0.012;
+
+function scriptOf(facts, { cut, hit, peak, freeze, thaw, cards }) {
   const marks = marksOf(facts), script = new Script(facts, wordsOf(facts, marks)), act = actOf(script.tags, marks);
   const final = script.words.final = finalOf(marks, { ten: 10, tenth: 3.3 }[act.name] ?? 3.2);
   // in an upright window the sleeve of an early card would come up in front of him
   act.early &&= innerWidth > innerHeight;
   script.add(cut - 0.6, () => play("whoosh", { by: BY, gain: 0.5, rate: 0.8 }));
+  script.add(cut, (show) => { show.hall = play("replay_hall", { by: BY, gain: MURMUR, fade: 0.8 }); });
+  script.add(hit - 0.9, ({ hall }) => hall?.set({ gain: HUSH }, 0.6));
+  script.add(peak + 0.6, ({ hall }) => hall?.set({ gain: MURMUR }, 1.2));
   script.add(cut + 0.4, ({ strap }) => strap.name(LINES.EVENTS[facts.kind] ?? LINES.EVENTS[facts.region], LINES.ROUNDS[Math.min(round, LINES.ROUNDS.length) - 1]));
   script.add(hit, ({ strap }) => strap.tab());
   script.fill(LINES.OPEN, 0.2, hit + 0.35);
@@ -178,7 +186,8 @@ function scriptOf(facts, { cut, hit, freeze, thaw, cards }) {
     if (round % 2) at = script.fill(LINES.VERDICT, at, cards) + 0.2;
   }
   script.fill(LINES.AFTER, at, cards);
-  judged(script, act, marks, final, cards);
+  judged(script, act, marks, final, facts, cards);
+  script.lifts = LIFTS.has(act.name);
   script.cues.sort((a, b) => a.at - b.at);
   return script;
 }
@@ -200,7 +209,7 @@ function actOf(tags, marks) {
 // The marks. Four of them come up with a bounce and are read out; Judge Five takes longer over it, and he looks at that card.
 // UPS is when the first of them does, and by then the camera is far enough back for them to be beside him.
 const UPS = 1.5, EACH = 0.3, LATE = 1.6;
-function judged(script, act, marks, final, from) {
+function judged(script, act, marks, final, facts, from) {
   const him = (at, what, seconds) => script.add(at, () => pose(BY, what, seconds), "judges");
   // the tab goes first: whoever asked for less motion has all of him in the picture at once
   script.add(from - 0.3, ({ strap }) => strap.leave());
@@ -239,17 +248,40 @@ function judged(script, act, marks, final, from) {
   const reasons = script.pick(act.bank) ?? script.pick(revealed ? LINES.MOTHER : LINES.FIVE);
   const last = Math.max(script.say(reasons, five + (act.name === "late" ? 0.4 - LATE : 0.4), "judges"), five + (ACTS[act.name]?.(script, him, five) ?? 0)) + 0.1;
 
-  // the others go, Judge Five last, and what is left is the mark
+  // the others go, Judge Five last, and what is left is the mark, which the hall claps for
+  const best = script.tags.has("record");
   him(last, { nod: 0.02, rise: 0.02 }, 0.7);
   for (let i = 0; i < 5; i++) script.add(last + (i === FIVE ? 0.9 : 0.08 * i), ({ panel }) => panel.send(i, 0, i === FIVE ? 1.1 : 1.6, 1), "judges");
-  script.add(last + 0.25, ({ strap }) => strap.mark(final, script.tags.has("record") ? "Personal best" : "1st of 1"), "judges");
-  const over = Math.max(script.say(script.pick(LINES.LAST, 5.4) ?? ["", "b {final}."], last + 0.2, "judges"), last + 2.4);
-  him(over - 0.3, null, 0.7);
+  script.add(last + 0.25, (show) => {
+    show.strap.mark(final, best ? "Personal best" : "1st of 1");
+    show.applause = play("replay_applause", { by: BY, gain: 0.5 });
+  }, "judges");
+  if (best) [1174.7, 1568].forEach((hz, i) => script.add(last + 0.45 + 0.16 * i, () => play("chime", { by: BY, hz, gain: 0.2 }), "judges"));
+  takes(script, him, facts, last + 0.95);
+  const over = Math.max(script.say(script.pick(LINES.LAST, 5.4) ?? ["", "b {final}."], last + 0.2, "judges"), last + 3.5);
   script.add(over, ({ strap }) => strap.leave());
+  script.add(over - 0.4, ({ hall }) => hall?.stop(0.7));
   script.end = over + 0.3;
 }
 
-// What goes on while they talk about Judge Five, from the moment that card comes up. Each says how long it takes.
+// He takes his mark: a look down at what did it, another little go at it, then a look at whoever watches, and a nod. That look
+// stays until the page is back.
+function takes(script, him, { region, side }, at) {
+  const way = side === "R" ? -1 : 1, belly = region.startsWith("belly"), us = { nod: -0.1, bow: -0.04, cock: 0.16 };
+  const go = (later, spot, hard, more) => script.add(at + later, () => strike(BY, spot, hard, more), "judges");
+  him(at, { nod: 0.34, bow: 0.08, look: belly ? 0 : 0.25 * way }, 0.3);
+  if (belly) go(0.5, "belly_low", 0.85);
+  else if (region === "flank") go(0.5, way > 0 ? "flank_L" : "flank_R", 1.2);
+  else [way, -way, way].forEach((one, i) => go(0.4 + 0.27 * i, one > 0 ? "pec_L" : "pec_R", 0.5, { way: [0, 1, 0.2] }));
+  him(at + 1.1, us, 0.3);
+  script.add(at + 1.25, () => play("mmm", { by: BY, gain: 0.2 }), "judges");
+  him(at + 1.7, { ...us, nod: 0.08, bow: 0.02 }, 0.16);
+  him(at + 1.9, us, 0.25);
+}
+
+// What goes on while they talk about Judge Five, from the moment that card comes up. Each says how long it takes. LIFTS: those in
+// which his hat goes up.
+const LIFTS = new Set(["tenth", "ten"]);
 const ACTS = {
   // He looks at the card until it goes down, and it comes up again.
   stare(script, him, five) {
@@ -308,10 +340,11 @@ const ACTS = {
 
 // ribbon: the next one, which is made before it is needed, so that its shaders are there in time
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let running = null, ribbon = null;
+let running = null, ribbon = null, stage = null, bared = false;
 
-export function ready() {
-  prepare("pop", "chime", "thump", "whoosh");
+export function ready(theStage) {
+  stage = theStage;
+  prepare("pop", "chime", "thump", "whoosh", "mmm", "replay_hall", "replay_applause");
   if (!still.matches) ribbon ??= new Ribbon(BY);
   return openJudges().then(() => {}, () => {});
 }
@@ -320,11 +353,15 @@ export function show(facts, { at }) {
   running?.end();
   hush();
   round++;
+  // the same one again is not another one in a row
+  if (before.at(-1) === facts) before.pop();
   const script = scriptOf(facts, at), { cues } = script;
   before.push(facts);
+  if (script.lifts && !bared) bareHead(BY, stage);
+  bared ||= script.lifts;
   let next = 0, time = 0;
   const mine = running = {
-    panel: new Panel(BY), strap: new Strap(), ribbon, line: null, lost: false,
+    panel: new Panel(BY), strap: new Strap(), ribbon, line: null, hall: null, applause: null, lost: false,
     // without the judges it is over sooner
     get seconds() {
       return (time > at.cards - 0.5 && !mine.panel.here ? script.lost : script.end) - at.cards;
@@ -338,9 +375,13 @@ export function show(facts, { at }) {
       mine.ribbon?.step(now);
       mine.panel.step(dt);
     },
-    end() {
+    end(skipped) {
       if (running !== mine) return;
       running = null;
+      // whoever has not met the judges yet has not had this round
+      if (skipped && time < at.cards) round--;
+      mine.hall?.stop(0.3);
+      if (skipped) mine.applause?.stop(0.12);
       mine.line?.drop();
       mine.panel.leave();
       mine.strap.gone();
@@ -398,5 +439,6 @@ onReturn((name) => {
   hush();
   ribbon?.leave();
   ribbon = null;
+  bared = false;
   closeJudges();
 });

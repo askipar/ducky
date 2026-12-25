@@ -16,6 +16,7 @@ import { now } from "../../clock.js";
 import { handsOff, laugh, strike, twitch, whereIs } from "../../physics.js";
 import { pose } from "../../poses.js";
 import { play } from "../../sound.js";
+import { allToys, isOn } from "../../toys.js";
 
 const { sin, cos, min, max, hypot, atan2, exp, PI } = Math;
 // The middle of his moustache at rest, and how far in front of the skin the flake lies on it.
@@ -23,6 +24,8 @@ const LIP = [0, 0.292, 0.185], ON = 0.042, EYES = [0, 0.37, 0.05];
 // Seconds after the globe is put down: he looks up; he is cold; the flake sets off; and it lands. The music starts and ends with it.
 const LOOKS = 0.9, SHIVERS = 3.1, COMES = 4.6, LANDS = 10.2, MUSIC = 0.7;
 const TURNS = ["delight", "sneeze", "blow"];
+// While another toy is on all of him has to be seen, and nobody goes near his face for a flake.
+const alone = (by) => !allToys().some(({ name, always }) => !always && name !== by && isOn(name));
 
 export class Acting {
   constructor(parts) {
@@ -93,7 +96,7 @@ export class Acting {
     const from = now() + MUSIC;
     this.box.wind(from, LANDS - MUSIC - 0.6);
     this.after(COMES, () => this.drift(LANDS - COMES, () => this.landed(turn)));
-    this.after(COMES + 1.6, () => { if (handsOff() > 3) this.push(1); });
+    this.after(COMES + 1.6, () => { if (handsOff() > 3 && alone(this.by)) this.push(1); });
   }
 
   // The flake comes down like a leaf, wide at first, and settles on his lip. He does not take his eyes off it.
@@ -117,7 +120,7 @@ export class Acting {
   }
 
   delight() {
-    this.after(1.05, () => { this.hold({ nod: 0.03, cock: 0.24, rise: 0.03 }, 7); this.say("mmm", 0.85); });
+    this.after(1.05, () => { this.hold({ nod: 0.03, cock: 0.24, rise: 0.03 }, 7); this.say("mmm", 0.35); });
     // his chest cannot keep still for joy, and the snow on it jumps
     this.after(1.75, () => { this.dance = 0.8; this.hold({ nod: -0.05, rise: 0.015 }, 7); });
     for (let k = 0; k < 7; k++) this.after(1.85 + 0.26 * k, () => this.pop(k % 2 ? -1 : 1));
@@ -151,7 +154,7 @@ export class Acting {
     Object.assign(this.flake, { falls: false, on: true });
     this.box.last(now() + 0.01);
     this.hold({ nod: 0.10 }, 16);
-    this.after(1.15, () => { this.hold({ look: -0.02, nod: 0.02, tilt: 0.05 }, 9); this.say("mmm", 0.7, 0.88); });
+    this.after(1.15, () => { this.hold({ look: -0.02, nod: 0.02, tilt: 0.05 }, 9); this.say("mmm", 0.3, 0.88); });
     this.after(2.2, () => { this.push(0); this.dance = 0.7; laugh(this.by); });
     this.after(3.8, () => { this.dance = 0; this.melt(); this.hold({}, 4); });
   }
@@ -162,11 +165,9 @@ export class Acting {
     // no: it is gone. He is about to smile
     this.after(3.05, () => this.hold({ nod: 0.02, cock: 0.12 }, 5));
     this.after(4.05, () => this.hold({ nod: -0.34, bow: -0.17, rise: 0.045 }, 26));
-    this.after(4.22, () => {
+    this.after(4.33, () => {
       this.say("tchoum", 1);
       this.words = caption("Atchoum !", { who: "Santa", seconds: 1.6 });
-    });
-    this.after(4.33, () => {
       this.hold({ nod: 0.40, bow: 0.20, rise: -0.04 }, 40);
       const [x, y, z] = this.lip();
       this.flake = null;
@@ -194,6 +195,7 @@ export class Acting {
 
   update(his) {
     this.t += his;
+    if (!alone(this.by)) this.push(0);
     const due = this.todo.filter((one) => one.at <= this.t);
     if (due.length) this.todo = this.todo.filter((one) => one.at > this.t);
     for (const { fn } of due) fn();

@@ -63,8 +63,8 @@ function end() {
   pace(BY, null, OUT_S);
   tape?.set({ gain: 0.1 }, 0.12);
   tape?.stop(OUT_S);
-  // what was slowed only a little would be a squeak at full speed
-  for (const voice of voices) voice.set({ rate: 1 }, 0.05);
+  // what was slow goes with it: at full speed it would be a second one on top of what he does then
+  for (const voice of voices) voice.stop(0.3);
   shot?.give(0.9);
   houseLight(BY, null, 0.6);
   button.fill = 0;
@@ -72,7 +72,7 @@ function end() {
 
 export function update(dt) {
   if (tossed && !one && frame.to > tossed) {
-    play("mmm", { by: BY, at: now() + 0.1, gain: 0.8 });
+    play("mmm", { by: BY, at: now() + 0.1, gain: 0.35 });
     settle();
   }
   if (!one) return;
@@ -178,17 +178,19 @@ addSound("slowmo_tape", {
   },
 });
 
-// A heart, twice as big as most.
+// A heart, twice as big as most. The knock on it is for the speakers of phones, which cannot reach the rest.
 addSound("slowmo_heart", {
   *make(rate) {
     const out = new Float32Array(Math.ceil(rate * 0.7));
     yield* fill(out, rate, (t) => {
-      let sum = 0;
+      let sum = 0, knock = 0;
       for (const [at, hz, loud] of [[0, 62, 1], [0.27, 74, 0.66]]) {
         const s = t - at;
-        if (s > 0) sum += loud * ease(s / 0.008) * Math.exp(-s * 15) * Math.sin(TAU * hz * s - 1.6 * Math.exp(-s * 30));
+        if (s <= 0) continue;
+        sum += loud * ease(s / 0.008) * Math.exp(-s * 15) * Math.sin(TAU * hz * s - 1.6 * Math.exp(-s * 30));
+        knock += loud * ease(s / 0.004) * Math.exp(-s * 32) * Math.sin(TAU * 4.5 * hz * s);
       }
-      return Math.tanh(2.4 * sum);
+      return Math.tanh(5 * sum) + 0.5 * knock;
     });
     return level(out, 0.9);
   },

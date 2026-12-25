@@ -17,10 +17,12 @@ import { borrowHands, under } from "../input.js";
 import { laugh, strike, whereIs } from "../physics.js";
 import { pose } from "../poses.js";
 import { band, dice, ease, fill, level, TAU } from "../signal.js";
-import { addSound, duck, mixer, onSound, play, prepare } from "../sound.js";
+import { addSound, channel, duck, mixer, onSound, play, prepare } from "../sound.js";
+import { onScreen } from "../stage.js";
 import { turnOn } from "../toys.js";
 import { voice } from "../voice.js";
-import { chip, dock } from "./tray.js";
+import { bareHead } from "./barehead.js";
+import { caption, chip, dock } from "./tray.js";
 
 const { ceil, cos, exp, floor, max, min, sin } = Math;
 const BY = "instrument";
@@ -113,10 +115,10 @@ function* bell(rate, { hz }) {
   return level(out, 0.9);
 }
 
-// A laugh comes out a little under the note it is given, a hum does not.
+// A laugh comes out a little under the note it is given, a hum does not. The "h" is short, for he answers to keys.
 const SHARP = 1.012;
 const ho = (rate, { hz }) => voice(rate, [{
-  at: 0.005, breath: 0.045, long: 0.30, hard: 1, pitch: [[0, 0.97 * SHARP * hz], [0.12, SHARP * hz], [1, SHARP * hz]], mouth: [[0, "aw"], [0.4, "o"], [1, "oo"]],
+  at: 0.005, breath: 0.012, long: 0.30, hard: 1, pitch: [[0, 0.97 * SHARP * hz], [0.12, SHARP * hz], [1, SHARP * hz]], mouth: [[0, "aw"], [0.4, "o"], [1, "oo"]],
 }]);
 const oo = (rate, { hz }) => voice(rate, [{
   at: 0.005, breath: 0.012, long: 1.7, hard: 0.8, soft: 0.25, pitch: [[0, 0.985 * hz], [0.05, hz], [1, hz]], mouth: [[0, "oo"], [0.25, "o"], [1, "oo"]],
@@ -130,13 +132,21 @@ const VOICES = {
   side: { make: (rate, { hz }) => rubber(rate, { hz, of: "side" }), at: [47, 52, 57, 62, 67] },
   cheek: { make: cheek, at: [60, 67, 74, 81] },
   bell: { make: bell, at: [72, 77, 82, 87, 92, 97], fine: true },
-  ho: { make: ho, at: [43, 47, 51, 55, 59, 63], late: 0.07 },
+  ho: { make: ho, at: [43, 47, 51, 55, 59, 63], late: 0.038 },
   oo: { make: oo, at: [43, 47, 50, 53, 57], late: 0.035 },
 };
 export const hertz = (note) => 440 * 2 ** ((note - 69) / 12);
 for (const [name, { make, at, fine }] of Object.entries(VOICES)) addSound(`band_${name}`, { make, fine, takes: at.map((note) => ({ hz: hertz(note) })) });
 
-export const readyBand = (...names) => prepare(...names.map((name) => `band_${name}`));
+// What is heard instead for as long as one is not made yet: sounds of the page that have a pitch and are made in no time.
+const STANDS_IN = { chest: "boink", belly: "boink", side: "boink", cheek: "pop", bell: "chime", ho: "ho", oo: "ho" };
+export const readyBand = (...names) => prepare(...names.map((name) => STANDS_IN[name]), ...names.map((name) => `band_${name}`));
+function standIn(name, how) {
+  // all of them are to be there before the first of the voices, which takes far longer: play() has what it lacks made next
+  const own = STANDS_IN[name];
+  for (const other of new Set(Object.values(STANDS_IN))) if (other !== own) play(other, { gain: 0 });
+  return play(own, how);
+}
 // True once all of these can be heard. One that cannot goes to the head of those that are being made.
 export const isReady = (by, ...names) => names.every((name) => VOICES[name].at.every((_, take) => play(`band_${name}`, { by, gain: 0, take })));
 
@@ -145,7 +155,7 @@ export function tone(by, name, note, { at = now(), gain = 0.5, pan = 0 } = {}) {
   const { at: made, late = 0 } = VOICES[name];
   let take = 0;
   made.forEach((one, k) => { if (Math.abs(one - note) < Math.abs(made[take] - note)) take = k; });
-  return play(`band_${name}`, { by, at: at - late, gain, pan, take, rate: hertz(note) / hertz(made[take]) });
+  return play(`band_${name}`, { by, at: at - late, gain, pan, take, rate: hertz(note) / hertz(made[take]) }) ?? standIn(name, { by, at, gain, pan, hz: hertz(note) });
 }
 
 // For people who asked their device for less motion everything he does is smaller: his flesh by the first, he himself by the second.
@@ -194,17 +204,41 @@ export function spotAt([x, y, z]) {
   return best;
 }
 
+// ---- what is said
+
+// Whether something, and what hops so many pixels above it, is in front of the shorts, which reach from the belt to the hem.
+const SHORTS = [new THREE.Vector3(-0.29, -0.45, 0.2), new THREE.Vector3(0.29, -0.62, 0.2)];
+export function overShorts({ left, right, top, bottom }, leap = 0) {
+  const [from, to] = SHORTS.map((corner) => onScreen(corner, new THREE.Vector2()));
+  return left < to.x && right > from.x && top - leap < to.y && bottom > from.y;
+}
+
+// Says something in the page's caption, but nothing is ever written on the shorts. Gives where it stands, too.
+export function subtitle(text, seconds) {
+  const { drop } = caption(text, { seconds }), shown = document.getElementById("caption"), box = shown.getBoundingClientRect();
+  if (overShorts(box)) {
+    drop();
+    shown.hidden = true;
+  }
+  return { drop, box };
+}
+
 // ---- how he holds himself, and what he is about to do
 
 // Each note gives his head and shoulders a push, and they come back like weights on springs: how quick, how soon they are still.
 const SPRINGS = { nod: [9, 0.55], tilt: [7, 0.5], sway: [5, 0.6] };
 const POSES = ["nod", "tilt", "sway", "look", "cock", "rise", "bow", "shimmy", "turn", "hatRise", "hatTilt", "hatTip"];
 const GO_S = 0.11, STILL = 0.002;
+// How loud the page's own boinks and bells are while he is played, and while he laughs, which is to be heard over everything;
+// and how long he does.
+const PLAYED = 0.25, LAUGHING = 0.85, LAUGH_S = 1.9;
 
-// He himself, for the toy `by`. While he neither feels a note nor wants anything he is let go, and costs nothing.
+// He himself, for the toy `by`. While he neither feels a note nor wants anything he is let go, and costs nothing. under: how
+// loud the toy is while he laughs.
 export class Player {
-  constructor(by) {
-    Object.assign(this, { by, wish: {}, plan: [], posing: false, felt: 0, dance: null });
+  constructor(by, under = 1) {
+    Object.assign(this, { by, under, wish: {}, plan: [], posing: false, felt: 0, dance: null, laughed: -Infinity, laughing: false });
+    duck(by, PLAYED);
     this.held = Object.fromEntries(POSES.map((name) => [name, 0]));
     this.springs = Object.fromEntries(Object.keys(SPRINGS).map((name) => [name, { at: 0, speed: 0 }]));
   }
@@ -268,9 +302,20 @@ export class Player {
     this.plan.sort((a, b) => a.at - b.at);
   }
 
+  // He begins to laugh.
+  laugh() {
+    this.laughed = now();
+  }
+
   // Once a picture.
   step() {
     while (this.plan[0]?.at <= now()) this.plan.shift().act();
+    const { by, under } = this, laughing = now() < this.laughed + LAUGH_S, over = laughing ? 0.08 : 0.6;
+    if (laughing !== this.laughing) {
+      this.laughing = laughing;
+      duck(by, laughing ? LAUGHING : PLAYED, over);
+      channel(by, laughing ? under : 1, over);
+    }
     if (!this.posing || this.dance || Object.keys(this.wish).length || Object.values(this.held).some((at) => Math.abs(at) > STILL)) return;
     if (Object.values(this.springs).some(({ at, speed }) => Math.abs(at) > STILL || Math.abs(speed) > 10 * STILL)) return;
     this.posing = false;
@@ -308,6 +353,7 @@ function introduce() {
   const from = now() + 0.5, beat = 0.27;
   state.showUntil = from + 5 * beat + 0.8;
   perform(SHOW, from, beat);
+  for (const [on, spot] of SHOW) later(from + on * beat, () => state.keys.light(spot));
   later(from + 5 * beat, () => hold({ nod: -0.16, rise: 0.02 }));
   later(from + 5 * beat + 0.8, () => hold({}));
 }
@@ -447,6 +493,7 @@ function recognise(note, at) {
 // What the visitor plays. Whatever he was about to do by himself has to wait.
 function played(spot, more = {}) {
   if (!mixer(BY)) offerSound();
+  if (!more.tune) state.keys.light(spot);
   const at = now();
   if (state.asks !== null) return answer(spot, more);
   if (at < state.showUntil) {
@@ -491,14 +538,16 @@ const STYLE = `
 @media (prefers-contrast: more) { .keys .key { outline: 1px solid var(--ink); } }
 @media (forced-colors: active) { .keys .key, .keys .stop { border: 1px solid; } .keys .down { background: Highlight; } }
 `;
-const KEY_PX = 35, FEWEST = 8, MOST = 15;
+const KEY_PX = 35, FEWEST = 8, MOST = 15, LIT_MS = 250;
 
 const lettered = matchMedia("(any-pointer: fine)");
 
 function keyboard() {
   const whole = Object.assign(document.createElement("div"), { className: "keys", innerHTML: `<style>${STYLE}</style><button class="stop" type="button"></button><div class="board" role="group" aria-label="Keyboard"></div>` });
-  const [, stop, board] = whole.children, fingers = new Map();
+  const [, stop, board] = whole.children, fingers = new Map(), lit = new Map();
   let keys = [], stopAt = 0;
+  // for tray.js: the letters are this strip's own while it is the one to be seen
+  whole.dataset.letters = "";
 
   const build = () => {
     const whites = Math.round(min(MOST, max(FEWEST, floor(board.clientWidth / KEY_PX))));
@@ -529,6 +578,14 @@ function keyboard() {
     if (name === "bell") played(index % 2 ? "bell_L" : "bell_R", { note: from + index, loud, tune: true });
     else played(name === "ho" ? "beard" : spot, { note: from + index, voice: name, loud, tune: true });
     return () => one?.key.classList.remove("down");
+  };
+  // Lights the key that moves a spot, or, where none does, the one with the name of its note.
+  const light = (spot) => {
+    const rung = LADDER.indexOf(spot), { key } = keys[rung < 0 ? SPOTS[spot].note % 12 : Math.round(rung / (LADDER.length - 1) * (keys.length - 1))] ?? {};
+    if (!key) return;
+    clearTimeout(lit.get(key));
+    key.classList.add("down");
+    lit.set(key, setTimeout(() => key.classList.remove("down"), LIT_MS));
   };
   const at = (e) => keys.findIndex(({ key }) => key === document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".key"));
   // the lower on the key, the louder
@@ -576,7 +633,7 @@ function keyboard() {
   });
   const watch = new ResizeObserver(build);
   watch.observe(board);
-  return Object.assign(whole, { press, close: () => watch.disconnect() });
+  return Object.assign(whole, { press, light, close: () => watch.disconnect() });
 }
 
 const NAMES = ["C", "C sharp", "D", "E flat", "E", "F", "F sharp", "G", "A flat", "A", "B flat", "B"];
@@ -636,12 +693,14 @@ function touched(what, e) {
 
 // ---- the toy
 
+// The hint comes once the tin is shut and he has made way for the strip.
+const HINT = "Every part of him has its own note. Tap him.", HINT_S = 0.75;
 let endSound = null;
 
-export function start() {
-  Object.assign(state, { him: new Player(BY), keys: keyboard(), heard: [], tune: [], rests: {}, run: 0, asks: null, called: 0, last: now(), showUntil: 0, offer: null });
+export function start(stage) {
+  Object.assign(state, { him: new Player(BY), keys: keyboard(), heard: [], tune: [], rests: {}, run: 0, asks: null, called: 0, last: now(), showUntil: 0, offer: null, line: null, hintAt: now() + HINT_S });
   dock(BY, state.keys);
-  duck(BY, 0.25);
+  bareHead(BY, stage);
   borrowHands(BY, touched);
   addEventListener("keydown", keyDown);
   addEventListener("keyup", keyUp);
@@ -654,10 +713,17 @@ export function start() {
 export function update() {
   const { him } = state, at = now();
   him.step();
+  if (at > state.hintAt) Object.assign(state, { hintAt: Infinity, line: subtitle(HINT, 5) });
   if (him.plan.length) return;
   approve(at);
   if (state.called < ASKS && at > state.last + IDLE_S[state.called]) call();
 }
+
+// physics.js has a laugh of its own.
+function laughed() {
+  state.him.laugh();
+}
+export { laughed as laugh };
 
 // The replay has the stage: his plans wait until it is over.
 export function pause() {
@@ -677,6 +743,7 @@ export function stop() {
   removeEventListener("blur", letAllGo);
   letAllGo();
   state.offer?.drop();
+  state.line?.drop();
   state.keys.close();
   state.keys = null;
 }

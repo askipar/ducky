@@ -26,6 +26,7 @@ import { dress, house, shading } from "./stage.js";
 // moves when he is posed (poses.js).
 const VERTEX = `
 ${LAMP_CODE}
+${PARTY_CODE}
 #ifdef SHADE
 ${SHADE_CODE}
 // How much of the key light gets here, now and when the light was baked.
@@ -44,6 +45,9 @@ centroid varying vec3 vColor;
 attribute vec4 _rims;
 centroid varying vec4 vRims;
 #endif
+#ifdef FOLDS
+centroid varying vec3 vFold;
+#endif
 varying vec3 vAt, vRestAt;
 varying vec2 vUv;
 centroid varying vec3 vNormal, vRestNormal, vFlow[LAMPS];
@@ -61,6 +65,26 @@ vec3 bend(int bone, float share, vec3 slope, vec3 shift, inout mat3 turn) {
   vec3 slid = (move * vec4(position, 1.0)).xyz - position;
   turn += mat3(move) * share + outerProduct(slid - shift, slope) + outerProduct(grows, vec3(0.0, share, 0.0));
   return slid * share;
+}
+#endif
+
+#ifdef FOLDS
+// What a fold hides was dark when the light was baked. When it is pulled open, light from the front falls in and goes to and
+// fro between its sides, which makes it red. How far the skin is pulled about, however it is turned, is 0 where it is as at rest.
+#define OPENS vec2(0.05, 0.40)
+#define TO_AND_FRO vec3(0.32, 0.23, 0.20)
+vec3 inFold(mat3 turn, vec3 at) {
+  vec3 away = turn * normal, front = normalize(cameraPosition - at), light = vec3(0.0);
+  float pulled = dot(turn[0], turn[0]) + dot(turn[1], turn[1]) + dot(turn[2], turn[2]) - dot(away, away) - 2.0;
+  if (pulled < OPENS.x) return light;
+  for (int i = 0; i < 2; i++) light += uLampGlow[i] * max(dot(lampFlow(i, at), front), 0.0);
+  #ifdef PARTY
+  for (int i = 0; i < BEAMS; i++) {
+    vec3 way, beam = beamLight(i, at, way);
+    light += beam * max(dot(front, way), 0.0);
+  }
+  #endif
+  return light * TO_AND_FRO * smoothstep(OPENS.x, OPENS.y, pulled);
 }
 #endif
 
@@ -90,6 +114,9 @@ void main() {
   #endif
   vAt = at;
   vRestAt = position;
+  #ifdef FOLDS
+  vFold = inFold(turn, at);
+  #endif
   for (int i = 0; i < LAMPS; i++) vFlow[i] = lampFlow(i, at);
   #ifdef SHADE
   #ifdef TOY
@@ -155,6 +182,9 @@ centroid varying vec3 vColor;
 #endif
 #ifdef OWN_RIMS
 centroid varying vec4 vRims;
+#endif
+#ifdef FOLDS
+centroid varying vec3 vFold;
 #endif
 // At an edge the middle of a pixel can lie beside the triangle. These are taken where it does cover the pixel, or edges
 // would be dotted with what no place on him has; the others stay as they are for their slopes.
@@ -415,6 +445,7 @@ void main() {
   lookAtBeams();
   soft += mix(beamsOn(wide), beamsOn(matt), SHARP) * open;
   #endif
+  soft = max(soft, vFold * smoothstep(0.30, 0.05, open));
 
   // close up the pores show, and what is between them is smoother than the whole
   float rough = detail.r * (1.0 - 0.2 * near), alpha = sqrt(rough * rough * rough * rough + 2.0 * (1.0 - whole) / whole);
@@ -437,7 +468,7 @@ void main() {
 
 const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, skin_light, pores } }) => material(mesh, SKIN, {
   uColor: skin_color, uNormal: skin_normal, uDetail: skin_detail, uLight: skin_light, uPores: repeating(pores), uLightScale: studio.light_scale,
-}, { defines: { MATT: "", UNDER_METAL: "" } });
+}, { defines: { MATT: "", UNDER_METAL: "", FOLDS: "" } });
 
 // ---- cloth, leather, metal, glass
 

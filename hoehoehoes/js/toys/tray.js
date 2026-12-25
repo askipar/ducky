@@ -229,8 +229,9 @@ tin.addEventListener("keydown", (e) => {
 });
 
 // Until it has been opened, the top on its lid wobbles and glows now and then, as if something in there wanted to come out; and
-// once, a little after he was first touched, there are words that say what it is.
-const RATTLES_MS = [4000, 8000, 15000, 30000], POINTS_MS = 3000;
+// a little after he was first touched there are words that say what it is. If another offer takes their place before they
+// were there for READ_MS, they come back after it.
+const RATTLES_MS = [4000, 8000, 15000, 30000], POINTS_MS = 3000, READ_MS = 4000;
 const RATTLE = [{ transform: ["none", "rotate(-14deg)", "rotate(11deg)", "rotate(-9deg)", "rotate(6deg)", "rotate(-3deg)", "none"] }, { duration: 1100, easing: "ease-in-out" }];
 let opened = false;
 async function rattle() {
@@ -249,8 +250,11 @@ async function rattle() {
 async function point() {
   while (!body.classList.contains("played")) await wait(500);
   await wait(POINTS_MS);
-  while (!opened && (offered || showing || document.hidden)) await wait(1000);
-  if (!opened) chip("Open the tin", openTin, 8, tricks.querySelector("svg").innerHTML);
+  for (let read = 0; !opened && read < READ_MS; await wait(500)) {
+    if (offered || showing || document.hidden) continue;
+    const words = chip("Open the tin", openTin, 8, tricks.querySelector("svg").innerHTML);
+    for (; offered === words && !opened; read += 500) await wait(500);
+  }
 }
 
 // ---- the strip for a toy's controls

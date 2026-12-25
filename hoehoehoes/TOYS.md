@@ -75,6 +75,8 @@ The most of each, metres or radians, left is his own: `lean` 0.10, `sway` 0.07 (
 `shimmy` 0.22 (shoulders), `tilt` 0.14 (one shoulder up), `bow` 0.20, `nod` 0.40, `look` 0.60, `cock` 0.35 (ear to shoulder); the hat alone:
 `hatRise` 0.08, `hatTilt` 0.55, `hatTip` 0.45 (over his eyes). Soft parts lag behind by themselves. Hips do not go back and forth.
 
+`bareHead("dance", stage)` of `toys/barehead.js`, called as a toy starts, has a head ready for under the hat. Every toy that lifts the hat needs it.
+
 ## How hard he moves: `meter.js`
 
 ```js
@@ -175,4 +177,4 @@ is slower and deeper; nodes of your own are yours to slow (`onPace`).
 
 ## Doing less
 
-`quality` of `stage.js` is 0 at best and 4 on the slowest devices; it can go up at any time, so read it when you need it. A toy that is off costs nothing: no loops, no timers, no listeners.
+`quality` of `stage.js` is 0 at best and 4 on the slowest devices. It goes up when a device cannot keep up, also while a toy is on, and comes back down once no toy is on. So read it when you need it. A toy that is still too slow at 4 is turned off (`js/pace.js`). A toy that is off costs nothing: no loops, no timers, no listeners.

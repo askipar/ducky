@@ -1,9 +1,14 @@
 // Keeps the picture moving at the display's rate. Quality goes down a step when this device cannot keep up: first in the
-// dark, before the light comes up, then as long as the page is open. When the graphics give out, the page starts again in
-// its light version. ?quality=2 holds a level, ?debug shows the numbers.
+// dark, before the light comes up, then as long as the page is open. What it lost while toys were on it gets back once they
+// have left. When the graphics give out, the page starts again in its light version. ?quality=2 holds a level, ?debug shows
+// the numbers.
+import { reshade } from "./extras.js";
 import { tellUser } from "./hud.js";
 import { sensor } from "./input.js";
-import { LITE, LOWEST_QUALITY, OFF, lowerQuality, quality, qualityPinned, renderer } from "./stage.js";
+import { handsOff } from "./physics.js";
+import { LITE, LOWEST_QUALITY, OFF, combNext, lowerQuality, quality, qualityPinned, raiseQuality, renderer, shadingOf } from "./stage.js";
+import { allToys, isOn, isPlaying, onToysChanged, turnOff } from "./toys.js";
+import { caption } from "./toys/tray.js";
 
 // Good enough is this share of what the display asks for, up to MOST frames a second. For SLOW_SECONDS in a row under
 // that, or once in the dark, the quality goes down one step, and two under half of it.
@@ -52,10 +57,8 @@ async function displaySlowed(fps) {
   return fps >= enough;
 }
 
-// Takes the quality down as far as this rate asks for. Returns false when it is at the bottom already.
-function down(fps) {
-  return lowerQuality(fps < enough / 2 ? 2 : 1);
-}
+// The level that this rate asks for, one or two steps down, as far as there are any.
+const lower = (fps) => Math.min(LOWEST_QUALITY, quality + (fps < enough / 2 ? 2 : 1));
 
 // Starts the page again as ?lite. Returns false when the quality is held, so that it cannot reload for ever.
 function goLite(why) {
@@ -69,6 +72,58 @@ function goLite(why) {
   return true;
 }
 
+// ---- toys
+
+// Slow seconds do not count for SETTLE_MS after a toy came or went. The way back up starts after CALM_SECONDS in a row that
+// were fast enough and in which nothing went on; nor has a visitor done anything for STILL_S by then.
+const SETTLE_MS = 5000, CALM_SECONDS = 2, STILL_S = 1;
+// The toys that somebody turned on, in the order they came, and when that last changed; the quality from before the first of
+// them; when a visitor last did something; and the toys that were turned off here.
+let on = [], changedAt = -Infinity, before = null, stirred = -Infinity;
+const sentOff = new Set();
+
+onToysChanged(() => {
+  const now = allToys().filter(({ name, always }) => !always && isOn(name)), stay = on.filter((toy) => now.includes(toy));
+  if (stay.length === on.length && stay.length === now.length) return;
+  on = [...stay, ...now.filter((toy) => !stay.includes(toy))];
+  changedAt = performance.now();
+  before ??= quality;
+});
+
+for (const what of ["pointerdown", "pointermove", "wheel", "keydown"]) {
+  addEventListener(what, () => { stirred = performance.now(); }, { passive: true });
+}
+
+// No toy is on or on its way out, no hand on him, nothing open or shown over him, and nobody at the mouse or the keys: he may
+// stand still for a moment.
+function quiet() {
+  return !document.hidden && !on.length && !isPlaying() && handsOff() > STILL_S && performance.now() - stirred > 1000 * STILL_S
+    && !document.querySelector("dialog[open], body.show");
+}
+
+// One bit of the way back up: first all but his hair, then the hair part by part.
+async function climb() {
+  if (before === null) return combNext();
+  await reshade(shadingOf(before), () => {
+    // something may have begun while the shaders were being made
+    if (!quiet()) return;
+    raiseQuality(before);
+    before = null;
+  });
+}
+
+// Turns off the toy that came last, which is too much for this device even at the lowest quality, and says so. Whoever turns it
+// on again gets to keep it.
+function sendOff() {
+  const toy = on.at(-1);
+  if (sentOff.has(toy)) return;
+  sentOff.add(toy);
+  turnOff(toy.name);
+  caption(`Too slow here. ${toy.label} is off again.`);
+}
+
+// ---- the watch
+
 // Finds this device's level while it is still dark. build() makes the shaders ready for it and lets the drawing begin.
 export async function findPace(build) {
   if (!qualityPinned) enough = ENOUGH * Math.min(MOST, await displayRate());
@@ -76,22 +131,31 @@ export async function findPace(build) {
   await settled();
   for (let round = 0; round < DARK_ROUNDS && !qualityPinned; round++) {
     const fps = await rate(DARK_MS);
-    if (fps >= enough || document.hidden || !down(fps)) return;
+    if (fps >= enough || document.hidden || !lowerQuality(lower(fps))) return;
     await build();
     await settled();
   }
 }
 
-// Watches the pace from now on. The first frame after a step down makes its shaders on the spot: he stands still for a
-// moment, where a wait for them would leave the picture black.
+// Watches the pace from now on. While the shaders for a step are being made he is drawn as before.
 export async function keepPace() {
-  for (let slow = 0; ;) {
+  for (let slow = 0, calm = 0; ;) {
     const fps = await rate(1000);
-    slow = fps < enough && !document.hidden ? slow + 1 : 0;
-    if (slow < SLOW_SECONDS) continue;
+    // a display that slowed down is seen to be fast again
+    enough = Math.max(enough, ENOUGH * Math.min(MOST, fps));
+    calm = fps >= enough && quiet() ? calm + 1 : 0;
+    if (calm >= CALM_SECONDS) await climb();
+    slow = fps < enough && !document.hidden && performance.now() - changedAt > SETTLE_MS ? slow + 1 : 0;
+    if (slow < SLOW_SECONDS || qualityPinned) continue;
     slow = 0;
-    if (!qualityPinned && quality < LOWEST_QUALITY && await displaySlowed(fps)) continue;
-    if (!down(fps) && fps < HOPELESS && goLite("Too slow here. Starting again with a lighter picture.")) return;
+    if (quality < LOWEST_QUALITY) {
+      if (await displaySlowed(fps)) continue;
+      const to = lower(fps);
+      await reshade(shadingOf(to), () => lowerQuality(to));
+    } else if (fps < HOPELESS) {
+      if (on.length) sendOff();
+      else if (goLite("Too slow here. Starting again with a lighter picture.")) return;
+    }
   }
 }
 

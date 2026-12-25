@@ -6,13 +6,12 @@
 //     act.stand(t, to)     for pose(): called for every step
 //     act.flinch(hard)     something went bang
 //     act.glance(seconds)  he looks at the mouth of the tube for so long
-//     act.hold             how hard the hat strains, 0 to 1; act.aloft  whether it is off his head; act.open  whether it sits
-//                          so that one can see under it
+//     act.hold             how hard the hat strains, 0 to 1; act.aloft  whether it is off his head
 //   jet: { blow, way, struck, high, mouth, drops }   how hard, 0 to 1; which way, a vector, x to his left; how much of it he
 //     gets, 0 to 1; where, 0 at his belt to 1 in his face; where the tube ends; whether the engine has choked
 import { strike } from "../../physics.js";
 
-const TAU = 2 * Math.PI, STEP = 1 / 240, { abs, atanh, exp, max, min, random, sign, sin } = Math;
+const TAU = 2 * Math.PI, STEP = 1 / 240, { atanh, exp, max, min, random, sign, sin } = Math;
 const clamp = (x, low = 0, high = 1) => min(high, max(low, x));
 const ease = (low, high, x) => {
   const t = clamp((x - low) / (high - low));
@@ -114,11 +113,6 @@ export class Act {
     this.aloft = hat.is === "flies" || hat.is === "hangs";
   }
 
-  get open() {
-    const { is, load, tilt, tip } = this.hat;
-    return is !== "on" || load > 0.02 || abs(tilt) + abs(tip) > 0.03;
-  }
-
   // He throws his head to set the hat right. It nearly works.
   toss() {
     const { hat, speed } = this;
@@ -148,7 +142,7 @@ export class Act {
   }
 
   stand(t, to) {
-    const { is, speed, goal, hat, push, face } = this, shakes = calm.matches ? 0 : 1;
+    const { is, speed, goal, push, face } = this, shakes = calm.matches ? 0 : 1;
     for (const name of NAMES) {
       const [hz, loss] = MOVES[name], w = TAU * hz;
       speed[name] += ((goal[name] - is[name]) * w * w - 2 * loss * w * speed[name]) * STEP;

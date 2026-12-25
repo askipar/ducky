@@ -77,6 +77,10 @@ function consider(event) {
   getReady();
   const { region, side, past } = notes;
   latest = [{ ...facts, region, side, past }, piece, notes];
+  offerIt();
+}
+
+function offerIt() {
   offer = chip("Watch that again", () => present(...latest), OFFER_S, BY);
 }
 
@@ -85,7 +89,7 @@ function getReady() {
   // the show around it, if there is one by the time that it is wanted
   import("./broadcast.js").then((module) => {
     crew = module;
-    return module.ready?.();
+    return module.ready?.(stage);
   }).catch(() => {});
   cover ??= coverHim(stage);
 }
@@ -179,9 +183,9 @@ const reading = (list, time) => {
 
 // ---- when things happen
 
-// Seconds: he winds back; the camera jumps; a slow start, slower still where there is talk over it; the challenge; and a look
-// at all the numbers. Whoever asked for less motion does not see him wound back.
-const BACK_S = 0.95, CUT_S = 1.15, ROLL_S = 2.3, TALK_S = 3, HOLD_S = 1.75, STAY_S = 1.3;
+// Seconds: he winds back, and is there before the curtain of the show is; the camera jumps; a slow start, slower still where
+// there is talk over it; the challenge; and a look at all the numbers. Whoever asked for less motion does not see him wound back.
+const BACK_S = 0.95, CUT_S = 1.5, ROLL_S = 2.3, TALK_S = 3, HOLD_S = 1.75, STAY_S = 1.3;
 
 // The time of the record over the time of the show, through knots [show, record, how fast there]: smooth, and never backwards.
 class Course {
@@ -227,10 +231,10 @@ class Timeline {
     return this.seconds;
   }
 
-  // Where the record is now. Before the cut it runs backwards.
+  // Where the record is now. Before the cut it runs backwards, the faster the nearer he was to standing still.
   film() {
     if (this.seconds >= CUT_S) return this.course.at(this.seconds);
-    return this.rest * (STILL.matches ? 1 : 1 - ease(this.seconds / BACK_S));
+    return this.rest * (STILL.matches ? 1 : (1 - Math.min(1, this.seconds / BACK_S)) ** 2);
   }
 
   on(what, fn) {
@@ -260,7 +264,14 @@ function present(facts, piece, notes) {
   showing = one;
   pauseOthers(BY);
   stageOnly(true);
-  onSkip(() => finish(true));
+  onSkip(() => {
+    const early = timeline.now() < timeline.at.cards;
+    finish(true);
+    if (!early) return;
+    // perhaps it was only a stray touch: it can be had again, and so can the next one like it
+    last.speed = 0;
+    offerIt();
+  });
   one.film = show(BY, piece);
   one.film.at(timeline.film());
   one.shot = borrowCamera(BY);
@@ -411,9 +422,9 @@ function sounds(one) {
     say("replay_boom", { gain: 0.9 }, at.peak - timeline.now() - 0.05);
     say("oof", { rate: 0.36, gain: 0.7 }, at.peak - timeline.now() + 0.12);
   });
-  // they clap, faster and faster, until the verdict is there
+  // they clap, faster and louder, until the verdict is there
   timeline.on("freeze", () => {
-    for (let left = HOLD_S - 0.1, gap = 0.1; left > -0.2; left -= gap *= 1.17) say("replay_clap", { gain: 0.42 + 0.3 * (1 - left / HOLD_S), pan: 0.5 * Math.random() - 0.25 }, HOLD_S - 0.1 - left > 0 ? left : 0);
+    for (let later = HOLD_S - 0.1, gap = 0.1; later > -0.2; later -= gap *= 1.17) say("replay_clap", { gain: 0.42 + 0.3 * later / HOLD_S, pan: 0.5 * Math.random() - 0.25 }, Math.max(0, later));
   });
   timeline.on("thaw", () => {
     const out = facts.past > OUT_M;
@@ -444,15 +455,15 @@ addSound("replay_rewind", {
   },
 });
 
-// Something enormous, far down. Its overtones are for speakers that cannot reach there.
+// Something enormous, far down. The knock and the rush in it are for the speakers of phones, which cannot reach there.
 addSound("replay_boom", {
   *make(rate) {
-    const out = new Float32Array(Math.ceil(rate * 2.4)), noise = dice(3), soft = dull(rate, 260);
+    const out = new Float32Array(Math.ceil(rate * 2.4)), noise = dice(3), soft = dull(rate, 900);
     let phase = 0;
     yield* fill(out, rate, (t) => {
       phase += TAU * (33 + 40 * Math.exp(-t * 7)) / rate;
-      const body = Math.sin(phase) * Math.exp(-t * 1.9) * ease(t / 0.012);
-      return Math.tanh(2.2 * body) + 0.8 * soft(noise.bell()) * Math.exp(-t * 16);
+      const body = Math.sin(phase) * Math.exp(-t * 1.9) * ease(t / 0.012), knock = Math.sin(TAU * 210 * t * (1 + 0.6 * Math.exp(-t * 20))) * Math.exp(-t * 14) * ease(t / 0.004);
+      return Math.tanh(2.2 * body) + knock + 1.4 * soft(noise.bell()) * Math.exp(-t * 9);
     });
     return level(out, 0.95);
   },
@@ -681,18 +692,19 @@ class Layer {
     this.write();
   }
 
-  // While he is wound back: the two triangles from the front of the machine, which run on the spot.
+  // While he is wound back: the two triangles from the front of the machine, which run on the spot. They are over the captions,
+  // where the numbers will be, in a wide window beside him, and gone before the curtain comes.
   drawBack(ctx, u) {
-    const now = this.timeline.now(), size = 17 * u, y = 0.15 * innerHeight;
+    const now = this.timeline.now(), size = 17 * u, middle = (innerWidth > innerHeight ? 0.8 : 0.5) * innerWidth, y = 3.5 * parseFloat(getComputedStyle(document.documentElement).fontSize);
     if (STILL.matches) return;
     ctx.save();
-    ctx.globalAlpha = 0.92 * ease(now / 0.12) * (1 - ease((now - 0.85) / 0.15));
+    ctx.globalAlpha = 0.92 * ease(now / 0.12) * (1 - ease((now - BACK_S + 0.2) / 0.15));
     ctx.lineJoin = "round";
     ctx.fillStyle = PAPER;
     ctx.shadowColor = "rgb(12 7 4 / 0.6)";
     ctx.shadowBlur = 10 * u;
     for (const i of [0, 1]) {
-      const x = innerWidth / 2 + (i ? 1 : -1) * 0.95 * size - 3 * u * Math.sin(TAU * (3 * now - 0.2 * i));
+      const x = middle + (i ? 1 : -1) * 0.95 * size - 3 * u * Math.sin(TAU * (3 * now - 0.2 * i));
       ctx.beginPath();
       ctx.moveTo(x - 0.8 * size, y);
       ctx.lineTo(x + 0.8 * size, y - size);

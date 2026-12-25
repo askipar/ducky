@@ -3,7 +3,8 @@
 //
 //   const held = new Held(clonk)        clonk(speed) is called when it lands on the table, metres per second
 //   held.grab(); held.pull(x, y); held.let()   a finger has it, and has gone so far since it took hold
-//   held.shake(on)                      shaken for as long as that is on
+//   held.shake(on)                      shaken for as long as that is on, and long enough for a storm whenever it is
+//   held.drop()                         whoever has it lets go of it at once
 //   held.hop(speed)                     jumps, if it stands: somebody in it did something violent
 //   held.step(dt)                       moves it: x, y and roll are where it is, vx and vy how fast it goes, ax and ay how that
 //                                       changes, thrown by which all in it flies the other way
@@ -11,13 +12,13 @@ const WIDEST = 0.27, HIGHEST = 0.36, LIFT = 0.05;
 // The hand's spring, and how soon it stops swinging. How much the globe leans back when it is moved, and over with the wrist at
 // either side. A hand lets go of it this high over the table.
 const FOLLOWS = 15, STIFF = 0.62, LEANS = 0.055, WRIST = 0.45, LEAN_MOST = 0.30, UPRIGHT = 20;
-// Shaken by itself: so far to each side, metres, so often, a second.
-const FAR = 0.17, OFTEN = 2.9, STARTS = 5;
+// Shaken by itself: so far to each side, metres, so often, a second; and for so many seconds at least.
+const FAR = 0.17, OFTEN = 2.9, STARTS = 5, LEAST = 1.3;
 const FALL = 26, BOUNCES = 0.24, STILL = 0.25, LETS_GO = 0.035;
 
 export class Held {
   constructor(clonk) {
-    Object.assign(this, { clonk, x: 0, y: 0, roll: 0, vx: 0, vy: 0, ax: 0, ay: 0, spin: 0, by: null, to: [0, 0], shaking: 0, share: 0, t: 0 });
+    Object.assign(this, { clonk, x: 0, y: 0, roll: 0, vx: 0, vy: 0, ax: 0, ay: 0, spin: 0, by: null, to: [0, 0], shaking: 0, wanted: false, until: 0, share: 0, t: 0 });
   }
 
   // Whether somebody has it, and whether it is off the table.
@@ -38,9 +39,14 @@ export class Held {
   let() { this.by = null; }
 
   shake(on) {
-    if (on && !this.shaking) this.t = 0;
-    this.shaking = on ? 1 : 0;
+    this.wanted = on;
+    if (!on) return;
+    if (!this.shaking) this.t = 0;
+    this.shaking = 1;
+    this.until = this.t + LEAST;
   }
+
+  drop() { Object.assign(this, { by: null, wanted: false, shaking: 0 }); }
 
   hop(speed) {
     if (this.y < 0.02) this.vy = Math.max(this.vy, speed);
@@ -51,6 +57,7 @@ export class Held {
     const wasX = this.vx, wasY = this.vy;
     this.share += (this.shaking - this.share) * Math.min(1, STARTS * dt);
     this.t += dt;
+    if (!this.wanted && this.t > this.until) this.shaking = 0;
     let [x, y] = this.by ? this.to : [0, 0];
     if (this.share > 0.03) {
       // a hand is never quite regular

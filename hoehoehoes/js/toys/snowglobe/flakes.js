@@ -7,6 +7,7 @@
 //   flakes.lying                how many lie on the ground
 //   flakes.lift(count, speed)   whirls so many up from the ground
 //   flakes.renew()              from now on none of those in the water has been on him before
+//   flakes.keep(count)          from now on there are only so many; those on the ground go first
 //   flakes.throwUp(count, [x, y, z], round, [vx, vy, vz], wild)   sets so many free at a place: brushed or shaken off him
 //   flakes.step(dt, fall, land)    fall is how things fall in the globe; land(x, y, old) is called for each that comes down on him,
 //                               old is true if it has been there before
@@ -82,6 +83,12 @@ export class Flakes {
       this.going[4 * this.n - 1] += 1;
     }
     if (this.lying > this.count) this.lying = this.count;
+  }
+
+  keep(count) {
+    this.lying = Math.max(0, this.lying - (this.count - count));
+    this.n = Math.min(this.n, count);
+    this.count = count;
   }
 
   renew() { for (let i = 3; i < 4 * this.n; i += 4) this.going[i] %= 1; }
