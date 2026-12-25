@@ -13,5 +13,5 @@ export function showLoading(share) {
   const part = Math.min(1, share);
   string.setAttribute("aria-valuenow", Math.round(part * 100));
   bulbs.forEach((bulb, i) => { bulb.style.opacity = Math.max(DARK, Math.min(1, part * BULBS - i)); });
-  loading.classList.toggle("done", part === 1);
+  if (part === 1) loading.classList.add("done");
 }

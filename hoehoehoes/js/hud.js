@@ -2,7 +2,7 @@
 import { laugh } from "./physics.js";
 import { renderer, zoomBy } from "./stage.js";
 
-const ZOOM_STEP = 1.3, WHEEL_GAIN = 0.001, PINCH_GAIN = 0.01, SAID_MS = 2000;
+const ZOOM_STEP = 1.3, WHEEL_GAIN = 0.001, PINCH_GAIN = 0.01, SAID_MS = 3000;
 const SQUASH = [{ transform: "scale(1.06, 0.9)" }, { transform: "scale(0.96, 1.07)" }, { transform: "scale(1.02, 0.97)" }, { transform: "none" }];
 const GLOW = [{ background: "rgb(255 215 154 / 0.55)", boxShadow: "0 0 1.25rem 0.25rem rgb(255 178 92 / 0.6)" }, {}];
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -22,15 +22,15 @@ export function lightsUp() {
 // Something went wrong: says what, and what to do about it, in the middle of the picture.
 export function tellUser(text) {
   document.getElementById("loading").classList.add("done");
+  document.querySelector("dialog[open]")?.close();
   note.textContent = text;
 }
 
-// Says something to people who listen to the page instead of looking at it.
-let forget = 0;
+// Says something to people who listen to the page instead of looking at it. What is said in quick succession is all heard.
 export function say(text) {
-  said.textContent = text;
-  clearTimeout(forget);
-  forget = setTimeout(() => { said.textContent = ""; }, SAID_MS);
+  const words = said.appendChild(document.createElement("p"));
+  words.textContent = text;
+  setTimeout(() => words.remove(), SAID_MS);
 }
 
 // The first time that something was to be heard and the sound is off, its button glows.
@@ -76,7 +76,9 @@ rotate.addEventListener("click", () => {
 });
 
 about.addEventListener("click", () => card.showModal());
-// a tap beside the card lands on the dialog itself
+// a tap beside the card lands on the dialog itself; words marked in the card may be let go of out there
+let beside = false;
+card.addEventListener("pointerdown", (e) => { beside = e.target === card; });
 card.addEventListener("click", (e) => {
-  if (e.target === card) card.close();
+  if (beside && e.target === card) card.close();
 });

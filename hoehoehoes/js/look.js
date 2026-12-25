@@ -4,62 +4,97 @@
 // surface that faces as it does now, over what they gave it at rest. What shines is worked out live from the softboxes and
 // the picture of the room. Everything is in the units of studio.py and goes through the same film as the photographs.
 //
+// What toys put on the stage is lit in the same way: toyMaterial(mesh, kind, settings) gives such a mesh a material. kind is one
+// of KINDS below; settings may have tint, [red, green, blue] from 0 to 1 in linear light; map, a texture that is multiplied
+// with it; and rough, from 0 a mirror to 1. snow.js and party.js say what else toys can do to him.
+//
 // shading.level (stage.js) says how much work goes into a pixel: 0 all of it; 1 without what only shows close up and with
 // a coarser shade; 2, for the slowest devices, no moving shade and every lamp a ball of light.
 import * as THREE from "../vendor/three/build/three.module.js";
+import { knows } from "./extras.js";
 import { GLOSS_CODE, LAMP_CODE, lamps } from "./lamps.js";
+import { PARTY_CODE, party } from "./party.js";
+import { BEND_CODE, bends } from "./poses.js";
 import { METAL_SHADE_CODE, SHADE_CODE, hangShade, keepShare, shade, throwsShade } from "./shade.js";
-import { dress, shading } from "./stage.js";
+import { SNOW_CODE, lieOn, snowy } from "./snow.js";
+import { dress, house, shading } from "./stage.js";
 
 // ---- shared by all of them
 
 // The bones mostly slide; how the skin bends between them follows from how fast their shares change from place to place
-// (model/mooboink/rig.py). The nine numbers of that bend turn the normals.
+// (model/mooboink/rig.py). The nine numbers of that bend turn the normals. What hangs from the first bone is still and only
+// moves when he is posed (poses.js).
 const VERTEX = `
 ${LAMP_CODE}
 #ifdef SHADE
 ${SHADE_CODE}
 // How much of the key light gets here, now and when the light was baked.
-varying vec2 vKeyed;
+centroid varying vec2 vKeyed;
 #endif
-#include <skinning_pars_vertex>
-attribute vec3 _slope0, _slope1, _slope2, _slope3;
+${SNOW_CODE}
 #ifdef OWN_LIGHT
 attribute vec3 _light;
-varying vec3 vLight;
+centroid varying vec3 vLight;
 #endif
 #ifdef OWN_COLOR
 attribute vec3 color;
-varying vec3 vColor;
+centroid varying vec3 vColor;
 #endif
 #ifdef OWN_RIMS
-attribute vec2 _rims;
-varying vec2 vRims;
+attribute vec4 _rims;
+centroid varying vec4 vRims;
 #endif
-varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
+varying vec3 vAt, vRestAt;
 varying vec2 vUv;
+centroid varying vec3 vNormal, vRestNormal, vFlow[LAMPS];
+
+#ifndef TOY
+#include <skinning_pars_vertex>
+${BEND_CODE}
+attribute vec3 _slope0, _slope1, _slope2, _slope3;
 
 vec3 bend(int bone, float share, vec3 slope, inout mat3 turn) {
-  mat4 move = getBoneMatrix(float(bone));
+  vec3 grows = vec3(0.0);
+  mat4 move = bone == 0 ? stillMove(position, grows) : getBoneMatrix(float(bone));
   vec3 slid = (move * vec4(position, 1.0)).xyz - position;
-  turn += mat3(move) * share + outerProduct(slid, slope);
+  turn += mat3(move) * share + outerProduct(slid, slope) + outerProduct(grows, vec3(0.0, share, 0.0));
   return slid * share;
 }
+#endif
 
 void main() {
+  #ifdef TOY
+  vec4 there = vec4(position, 1.0);
+  mat3 turn = mat3(modelMatrix);
+  #ifdef USE_INSTANCING
+  there = instanceMatrix * there;
+  turn *= mat3(instanceMatrix);
+  #endif
+  vec3 at = (modelMatrix * there).xyz;
+  vNormal = normalize(turn * normal);
+  vRestNormal = vNormal;
+  #else
   mat3 turn = mat3(0.0);
   vec3 at = position;
   at += bend(int(skinIndex.x), skinWeight.x, _slope0, turn);
   at += bend(int(skinIndex.y), skinWeight.y, _slope1, turn);
   at += bend(int(skinIndex.z), skinWeight.z, _slope2, turn);
   at += bend(int(skinIndex.w), skinWeight.w, _slope3, turn);
-  vAt = at;
   vNormal = normalize(normal.x * cross(turn[1], turn[2]) + normal.y * cross(turn[2], turn[0]) + normal.z * cross(turn[0], turn[1]));
-  vRestAt = position;
   vRestNormal = normal;
+  #if defined(SNOW) && !defined(BARE)
+  at += snowOver(position, vNormal);
+  #endif
+  #endif
+  vAt = at;
+  vRestAt = position;
   for (int i = 0; i < LAMPS; i++) vFlow[i] = lampFlow(i, at);
   #ifdef SHADE
+  #ifdef TOY
+  vKeyed = vec2(1.0);
+  #else
   vKeyed = vec2(keyedThen());
+  #endif
   // nobody sees the back of him
   if (dot(vNormal, normalize(cameraPosition - at)) > -0.25) vKeyed.x = keyShare(uShade, at, vNormal);
   #endif
@@ -78,26 +113,52 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
 }`;
 
+// Lumps in space, 0 to 1, about one to each unit.
+const LUMPS = `
+float chance(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float lumps(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 low = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
+  i.z += 1.0;
+  vec4 high = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
+  vec4 q = mix(low, high, f.z);
+  return mix(mix(q.x, q.y, f.x), mix(q.z, q.w, f.x), f.y);
+}
+`;
+
 const FRAGMENT = `
 ${LAMP_CODE}
 ${GLOSS_CODE}
+${PARTY_CODE}
+${SNOW_CODE}
+#ifndef EASE
+#define EASE 0.5
+#endif
 #ifdef SHADE
-varying vec2 vKeyed;
+centroid varying vec2 vKeyed;
 #ifdef UNDER_METAL
 ${METAL_SHADE_CODE}
 #endif
 #endif
 #ifdef OWN_LIGHT
-varying vec3 vLight;
+centroid varying vec3 vLight;
 #endif
 #ifdef OWN_COLOR
-varying vec3 vColor;
+centroid varying vec3 vColor;
 #endif
 #ifdef OWN_RIMS
-varying vec2 vRims;
+centroid varying vec4 vRims;
 #endif
-varying vec3 vAt, vNormal, vRestAt, vRestNormal, vFlow[LAMPS];
+// At an edge the middle of a pixel can lie beside the triangle. These are taken where it does cover the pixel, or edges
+// would be dotted with what no place on him has; the others stay as they are for their slopes.
+varying vec3 vAt, vRestAt;
 varying vec2 vUv;
+centroid varying vec3 vNormal, vRestNormal, vFlow[LAMPS];
 
 float bright(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -118,6 +179,28 @@ vec3 othersOn(vec3 n) {
   for (int i = 1; i < LAMPS; i++) sum += uLampGlow[i] * (gathered(vFlow[i], n) * reaches(i));
   return sum;
 }
+
+#ifdef PARTY
+// What the party lights send off a white matt surface, and what shines of them. softLight looks at them first.
+vec3 beams[BEAMS], beamWays[BEAMS];
+void lookAtBeams() { for (int i = 0; i < BEAMS; i++) beams[i] = beamLight(i, vAt, beamWays[i]); }
+vec3 beamsOn(vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < BEAMS; i++) sum += beams[i] * max(dot(n, beamWays[i]), 0.0);
+  return sum;
+}
+vec3 beamShine(vec3 n, vec3 v, float alpha, vec3 f0) {
+  float a2 = max(alpha * alpha, 0.0008), nv = max(dot(n, v), 0.02);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < BEAMS; i++) {
+    vec3 l = beamWays[i], h = normalize(l + v);
+    float nl = max(dot(n, l), 0.0), nh = max(dot(n, h), 0.0), d = nh * nh * (a2 - 1.0) + 1.0;
+    float seen = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    sum += beams[i] * fresnel(f0, clamp(dot(v, h), 0.0, 1.0)) * (0.5 * a2 * nl / (d * d * max(seen, 1e-4)));
+  }
+  return sum;
+}
+#endif
 
 // How open a place is to what comes from all around, and how much of the key light gets there. softLight finds them.
 float open = 1.0, keyed = 1.0;
@@ -141,33 +224,58 @@ vec3 softLight(vec3 baked, vec3 keyWas, vec3 othersWas, vec3 keyNow, vec3 others
   return baked * min((now + 0.02) / (was + 0.02), max(all / max(baked, vec3(1e-4)), vec3(1.0)));
 }
 vec3 softLight(vec3 baked, vec3 before, vec3 n) {
-  return softLight(baked, keyOn(before), othersOn(before), keyOn(n), othersOn(n));
+  vec3 light = softLight(baked, keyOn(before), othersOn(before), keyOn(n), othersOn(n));
+  #ifdef PARTY
+  lookAtBeams();
+  light += beamsOn(n) * open;
+  #endif
+  return light;
 }
 
 // How far a lamp has risen over the surface itself. The bumps that n knows stand in one another's way when it is low.
 float risen(int i) { return smoothstep(-0.05, 0.20, dot(normalize(vFlow[i]), normalize(vNormal))); }
 
+// How much of what a surface mirrors of the two lamps behind him gets here: the part of a lamp that shows in it may be free
+// where most of the lamp is hidden (rims.py). Where that is not known, as much as of everything else.
+float mirrored(int i) {
+  #ifdef OWN_RIMS
+  return vRims[i];
+  #else
+  return open;
+  #endif
+}
+
 // The highlights of the four lamps on a surface of one roughness. MATT things can do with balls of light at the front.
 vec3 shineOf(vec3 n, vec3 v, float alpha, vec3 f0) {
   #if LEVEL == 2
-  vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
-  others += ballShine(2, vAt, n, v, alpha, f0) * reaches(2) + ballShine(3, vAt, n, v, alpha, f0) * reaches(3);
+  vec3 key = ballShine(0, vAt, n, v, alpha, f0), fill = ballShine(1, vAt, n, v, alpha, f0);
+  vec3 behind = ballShine(2, vAt, n, v, alpha, f0) * mirrored(2) + ballShine(3, vAt, n, v, alpha, f0) * mirrored(3);
   #else
   #ifdef MATT
-  vec3 key = ballShine(0, vAt, n, v, alpha, f0), others = ballShine(1, vAt, n, v, alpha, f0);
+  vec3 key = ballShine(0, vAt, n, v, alpha, f0), fill = ballShine(1, vAt, n, v, alpha, f0);
   #else
-  vec3 key = lampShine(0, vAt, n, v, alpha, f0), others = lampShine(1, vAt, n, v, alpha, f0);
+  vec3 key = lampShine(0, vAt, n, v, alpha, f0), fill = lampShine(1, vAt, n, v, alpha, f0);
   #endif
   key *= risen(0);
-  others = others * risen(1) + lampShine(2, vAt, n, v, alpha, f0) * (risen(2) * reaches(2)) + lampShine(3, vAt, n, v, alpha, f0) * (risen(3) * reaches(3));
+  fill *= risen(1);
+  vec3 behind = lampShine(2, vAt, n, v, alpha, f0) * (risen(2) * mirrored(2)) + lampShine(3, vAt, n, v, alpha, f0) * (risen(3) * mirrored(3));
   #endif
-  return (key * keyed + others) * open;
+  #ifdef PARTY
+  fill += beamShine(n, v, alpha, f0);
+  #endif
+  return (key * keyed + fill) * open + behind;
 }
 
 // A curve that turns a good deal within one pixel shines like a rougher one: the wire of a ring is two pixels wide.
 float eased(float alpha, vec3 n) {
   vec3 a = dFdx(n), b = dFdy(n);
-  return sqrt(alpha * alpha + min(0.5 * (dot(a, a) + dot(b, b)), 0.3));
+  return sqrt(alpha * alpha + min(EASE * (dot(a, a) + dot(b, b)), 0.6 * EASE));
+}
+// How far something faces the camera. No pixel sees a thing only from the side: the most slanted ones hold a bit of what
+// faces it more.
+float faced(vec3 n, vec3 v, float least) {
+  float d = dot(n, v);
+  return clamp(max(d, 0.5 * fwidth(d)), least, 0.999);
 }
 
 // The directions in which the texture's u and its height grow, and n.
@@ -183,9 +291,30 @@ mat3 chartFrame(vec3 at, vec3 n) {
 }
 // The way a relief faces, not of length one, from the slopes in the first two numbers of a picture.
 vec3 relief(vec2 stored, float deep) { return vec3((stored * 2.0 - 1.0) * deep, 1.0); }
+
+#if defined(SNOW) && !defined(BARE)
+${LUMPS}
+// Snow over what is there: specks of it at first, and white all over once it lies thicker than its own lumps are high. Light
+// wanders about in it, so its shadows are soft.
+vec3 snowed(vec3 light) {
+  vec3 up = normalize(vNormal);
+  float deep = snowHere(vRestAt, up);
+  if (deep < 0.01) return light;
+  float coarse = lumps(vRestAt * 70.0), fine = lumps(vRestAt * 330.0), high = 0.60 * fine + 0.35 * coarse;
+  vec3 n = normalize(up + vec3(0.0, 0.2, 0.0) + 0.9 * (vec3(lumps(vRestAt * 150.0 + 3.1), coarse, fine) - 0.5));
+  vec3 soft = keyOn(n) * mix(keyed, 1.0, 0.15) + othersOn(n) * mix(open, 1.0, 0.35);
+  #ifdef PARTY
+  soft += beamsOn(n) * mix(open, 1.0, 0.35);
+  #endif
+  return mix(light, soft * vec3(0.90, 0.93, 0.97), smoothstep(high, high + 0.2, 1.1 * sqrt(deep)));
+}
+#endif
 `;
 
 const FINISH = `
+  #if defined(SNOW) && !defined(BARE)
+  gl_FragColor.rgb = snowed(gl_FragColor.rgb);
+  #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -208,10 +337,13 @@ function material(mesh, main, uniforms = {}, { defines = {}, ...options } = {}) 
   };
   const values = Object.fromEntries(Object.entries(uniforms).map(([name, value]) => [name, { value }]));
   const one = new THREE.ShaderMaterial({
-    name: mesh.userData.part, vertexShader: VERTEX, fragmentShader: FRAGMENT + main + FINISH,
-    uniforms: { ...lamps, ...shade, uKeyedThen: keepShare(mesh), ...values }, defines: { ...levels(), ...has, ...defines }, ...options,
+    name: mesh.userData.part ?? "toy", vertexShader: VERTEX, fragmentShader: FRAGMENT + main + FINISH,
+    uniforms: { ...lamps, ...shade, ...bends, ...house, ...party, ...snowy, ...(!("TOY" in defines) && { uKeyedThen: keepShare(mesh) }), ...values },
+    defines: { ...levels(), ...has, ...defines }, ...options,
   });
   made.add(one);
+  one.addEventListener("dispose", () => made.delete(one));
+  knows(mesh, one);
   return one;
 }
 
@@ -226,15 +358,15 @@ function repeating(texture) {
 // Three normals: wide with only the bumps that light.py saw when it baked, which are larger than a BROAD-th of the chart;
 // matt with all that his pictures hold; and n with every pore. Light spreads inside skin before it comes out again, red
 // the farthest, so the light from inside sees small bumps less than what shines; SHARP is how much each colour keeps, and
-// BLEEDS how much more of each there is than the bake holds, because light also comes out where hairs throw their shade:
-// measured against the path-traced photographs.
+// BLEEDS how much more of each there is than the bake holds, because light also comes out where hairs throw their shade,
+// on bare skin and what comes on top of that under hair: measured against the path-traced photographs.
 const SKIN = `
 #define BROAD 360.0
 #define SHARP vec3(0.25, 0.55, 0.75)
-#define OIL 0.40
+#define OIL 0.60
 #define OILY 0.35
 #define THROUGH vec3(0.70, 0.12, 0.05)
-#define BLEEDS vec3(1.10, 1.05, 1.06)
+#define BLEEDS (vec3(1.11, 1.02, 1.06) + vec3(0.38, 0.13, 0.04) * detail.g)
 #define DOWN 0.10
 uniform sampler2D uColor, uNormal, uDetail, uLight, uPores;
 uniform float uLightScale;
@@ -270,8 +402,17 @@ void main() {
   vec3 before = normalize(chartFrame(vRestAt, rest) * broad);
 
   vec3 detail = texture2D(uDetail, vUv).rgb, color = texture2D(uColor, vUv).rgb, baked = texture2D(uLight, vUv).rgb;
+  #ifdef SNOW
+  float wet = snowAt(vRestAt).y;
+  color *= 1.0 - 0.34 * wet;
+  detail.r *= 1.0 - 0.42 * wet;
+  #endif
   baked *= baked * uLightScale;
   vec3 soft = softLight(baked, keyOn(before), othersOn(before), mix(keyOn(wide), keyOn(matt), SHARP), mix(othersOn(wide), othersOn(matt), SHARP));
+  #ifdef PARTY
+  lookAtBeams();
+  soft += mix(beamsOn(wide), beamsOn(matt), SHARP) * open;
+  #endif
 
   // close up the pores show, and what is between them is smoother than the whole
   float rough = detail.r * (1.0 - 0.2 * near), alpha = sqrt(rough * rough * rough * rough + 2.0 * (1.0 - whole) / whole);
@@ -280,8 +421,8 @@ void main() {
   vec2 far = roomShare(rough, nv);
   vec3 shine = shineOf(n, v, alpha, f0);
   #if LEVEL == 0
-  // a film of oil on the skin that is smoother than the skin
-  shine = mix(shine, lampShine(0, vAt, n, v, max(OILY * alpha, 0.05), f0) * (keyed * open), OIL);
+  // a film of oil on the skin that is smoother than the skin and fills its pores
+  shine = mix(shine, lampShine(0, vAt, matt, v, max(OILY * alpha, 0.05), vec3(0.036)) * (keyed * open), OIL);
   #endif
   shine += roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
 
@@ -298,17 +439,26 @@ const skin = (mesh, { studio, pictures: { skin_color, skin_normal, skin_detail, 
 
 // ---- cloth, leather, metal, glass
 
-// What a solid part has at a point: its own colour and light if it brought any.
+// What a solid part has at a point: its own colour and light if it brought any. Wet things are darker.
 const SOLID = `
 uniform vec3 uTint;
 uniform sampler2D uPiece;
 uniform vec2 uAcross;
+#ifdef MAP
+uniform sampler2D uMap;
+#endif
 vec3 colorHere() {
+  vec3 color = uTint;
   #ifdef OWN_COLOR
-  return uTint * vColor;
-  #else
-  return uTint;
+  color *= vColor;
   #endif
+  #ifdef MAP
+  color *= texture2D(uMap, vUv).rgb;
+  #endif
+  #if defined(SNOW) && !defined(BARE)
+  color *= 1.0 - 0.45 * snowAt(vRestAt).y;
+  #endif
+  return color;
 }
 vec3 lightHere(vec3 before) {
   #ifdef OWN_LIGHT
@@ -341,16 +491,16 @@ void main() {
   float tips = 1.0;
   #if LEVEL == 0
   // close up: the ends of the pile, which hangs down, so they are longer than wide
-  vec4 pile = texture2D(uPiece, vUv.yx * uAcross * vec2(6.1, 13.7));
+  vec4 pile = texture2D(uPiece, vUv.yx * uAcross * vec2(1.6, 3.6));
   slope.xy += (pile.yx * 2.0 - 1.0) * uDeep;
-  tips = clamp(1.0 + 3.0 * (pile.z - 0.5), 0.3, 1.9);
-  color *= mix(1.0, tips, 0.6);
+  tips = clamp(1.0 + 6.0 * (pile.z - 0.5), 0.3, 1.9);
+  color *= mix(1.0, tips, 0.85);
   #endif
-  vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(max(lightHere(rest), vec3(0.04)), rest, n);
+  vec3 n = normalize(chartFrame(vAt, facing) * slope), soft = softLight(max(lightHere(rest), vec3(0.28, 0.06, 0.06)), rest, n);
   // (deep in a fold red cloth still lights itself a little); the haze of the pile stands on the cloth and hardly follows
   // its small folds
   vec3 pileUp = normalize(mix(facing, n, 0.4));
-  float nv = clamp(dot(pileUp, v), 0.02, 0.999);
+  float nv = faced(pileUp, v, 0.10);
   vec3 side = normalize(v - pileUp * nv), other = cross(pileUp, side);
   float a = (2.58126 * nv + 0.813703 * uFuzz) * uFuzz / (1.0 + 0.310327 * nv * nv + 2.60994 * nv * uFuzz);
   float b = sqrt(1.0 - nv) * (uFuzz - 1.0) * uFuzz * uFuzz * uFuzz / (0.0000254053 + 1.71228 * nv - 1.71506 * nv * uFuzz + 1.34174 * uFuzz * uFuzz);
@@ -362,8 +512,16 @@ void main() {
     float d = a / dot(w, w);
     haze += uLampGlow[i] * (wide * max(w.z, 0.0) * d * d * risen(i) * (i == 0 ? keyed : reaches(i)));
   }
+  #ifdef PARTY
+  for (int i = 0; i < BEAMS; i++) {
+    vec3 l = beamWays[i], w = vec3(dot(l, side), dot(l, other), dot(l, pileUp));
+    w = vec3(a * w.x + b * w.z, a * w.y, w.z);
+    float d = a / dot(w, w);
+    haze += beams[i] * (max(w.z, 0.0) * d * d);
+  }
+  #endif
   float share = sheenShare(nv, uFuzz);
-  gl_FragColor = vec4(color * soft * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * mix(1.0, tips, 0.35)) + shineOf(n, v, 0.64, vec3(0.02)), 1.0);
+  gl_FragColor = vec4((color * soft + shineOf(n, v, 0.64, vec3(0.02))) * (1.0 - share * uSheen.r) + haze * uSheen * (share * open * mix(1.0, tips, 0.35)), 1.0);
 `;
 
 // Leather, plastic, glass eyes: a colour under a gloss. With a piece of leather, that gives relief and gloss.
@@ -377,14 +535,15 @@ void main() {
   #ifdef CHART
   if (uDeep > 0.0) {
     vec4 piece = texture2D(uPiece, vUv * uAcross);
-    n = normalize(chartFrame(vAt, n) * relief(piece.xy, uDeep));
+    // where the leather turns away its grain lies too close together to be seen
+    n = normalize(chartFrame(vAt, n) * relief(piece.xy, uDeep * smoothstep(0.1, 0.6, dot(n, v))));
     rough = mix(uRough.x, uRough.y, piece.z);
   }
   #endif
   vec3 soft = softLight(lightHere(rest), rest, n), f0 = vec3(0.04);
   float alpha = eased(rough * rough, n);
   rough = sqrt(alpha);
-  vec2 far = roomShare(rough, max(dot(n, v), 0.02));
+  vec2 far = roomShare(rough, faced(n, v, 0.05));
   vec3 shine = shineOf(n, v, alpha, f0) + roomSeen(reflect(-v, n), rough) * (f0 * far.x + far.y) * open;
   gl_FragColor = vec4(colorHere() * soft * (1.0 - f0 * far.x - far.y) + shine, 1.0);
 `;
@@ -405,83 +564,101 @@ void main() {
   float alpha = eased(clamp(rough * rough, 0.004, 1.0), n);
   rough = sqrt(alpha);
   vec3 soft = softLight(lightHere(rest), rest, n), r = reflect(-v, n), f0 = mix(vec3(0.04), color, metal);
-  vec2 far = roomShare(rough, max(dot(n, v), 0.02));
-  vec3 near = soft * vec3(0.46, 0.25, 0.18), room = mix(roomSeen(r, rough), near, smoothstep(0.35, -0.25, r.z));
+  vec2 far = roomShare(rough, faced(n, v, 0.05));
+  vec3 near = soft * vec3(0.46, 0.25, 0.18), room = mix(roomSeen(r, rough), near, 1.0 - smoothstep(-0.25, 0.35, r.z));
   gl_FragColor = vec4(color * soft * (1.0 - metal) + shineOf(n, v, alpha, f0) + room * (f0 * far.x + far.y), 1.0);
 `;
 
 // Dark coated glass: it mirrors like a mirror, more toward its edges, and lets a little through, which the blending adds.
+// What it shows is the softbox at the front, whose lamp makes the middle of its cloth much brighter than the corners.
 const LENS = `
+#define COAT 0.17
+float cloth(vec3 r) {
+  vec3 at = r * (dot(uLampAt[1] - vAt, uLampFace[1]) / dot(r, uLampFace[1])) - uLampAt[1] + vAt, w = uLampWide[1], t = uLampTall[1];
+  return mix(2.0, 0.5, smoothstep(0.0, 1.2, length(vec2(dot(at, w) / dot(w, w), dot(at, t) / dot(t, t)))));
+}
 void main() {
   vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal);
   if (dot(n, v) < 0.0) n = -n;
-  float back = fresnel(0.0744, clamp(dot(n, v), 0.0, 1.0));
+  #ifdef PARTY
+  lookAtBeams();
+  #endif
+  float back = fresnel(COAT, clamp(dot(n, v), 0.0, 1.0));
+  vec3 r = reflect(-v, n);
   // the coat under the glass sends a little brown back, so that a lens is never a hole
-  vec3 shine = shineOf(n, v, eased(0.0015, n), vec3(0.0744)) + roomSeen(reflect(-v, n), 0.05) * back + vec3(0.022, 0.013, 0.008) * (1.0 - back);
+  vec3 shine = shineOf(n, v, eased(0.0015, n), vec3(COAT)) * cloth(r) + roomSeen(r, 0.05) * back + vec3(0.022, 0.013, 0.008) * (1.0 - back);
   gl_FragColor = vec4(shine, (1.0 - back) * 0.10);
 `;
 
-// Lumps in space, 0 to 1, about one to each unit.
-const LUMPS = `
-float chance(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-float lumps(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  vec4 low = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
-  i.z += 1.0;
-  vec4 high = vec4(chance(i), chance(i + vec3(1, 0, 0)), chance(i + vec3(0, 1, 0)), chance(i + vec3(1, 1, 0)));
-  vec4 q = mix(low, high, f.z);
-  return mix(mix(q.x, q.y, f.x), mix(q.z, q.w, f.x), f.y);
-}
-`;
-
-// What is under white fur and shows between its strands: tufts, darker toward their feet, that glow at the edges.
-const FLUFF = `${SOLID}${LUMPS}
+// What is under white fur and shows between its strands: tufts, darker toward their feet, and darker at the edge, so that
+// nobody sees one behind the hairs.
+const FLUFF = `${SOLID}
+#if !defined(SNOW) || defined(BARE)
+${LUMPS}
+#endif
 void main() {
   vec3 v = normalize(cameraPosition - vAt), n = normalize(vNormal), rest = normalize(vRestNormal);
   float deep = 0.65 * lumps(vRestAt * 260.0) + 0.35 * lumps(vRestAt * 700.0), edge = 1.0 - max(dot(n, v), 0.0);
   vec3 soft = softLight(lightHere(rest), rest, n);
-  gl_FragColor = vec4(colorHere() * soft * (0.45 + 0.55 * deep + 0.5 * edge * edge), 1.0);
+  gl_FragColor = vec4(colorHere() * soft * ((0.45 + 0.55 * deep) * (1.0 - 0.45 * edge * edge)), 1.0);
 `;
 
+// Snow does not stay on these.
+const BARE = { BARE: "" };
 const WHITE = [1, 1, 1];
-const solid = (code, settings) => (mesh, { pictures }) => {
+const solid = (code, settings, defines = {}) => (mesh, { pictures }, more = {}) => {
   const { tint = WHITE, piece = "leather", across = [1, 1], ...rest } = settings;
-  return material(mesh, code, { uTint: new THREE.Color(...tint), uPiece: repeating(pictures[piece]), uAcross: new THREE.Vector2(...across), ...rest });
+  return material(mesh, code, { uTint: new THREE.Color(...tint), uPiece: repeating(pictures[piece]), uAcross: new THREE.Vector2(...across), ...rest }, { defines: { ...defines, ...more } });
 };
 // uDeep is how strong the photographs have the relief, over how much steeper model/mooboink/look.py stores it.
-const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.42, 0.38), uFuzz: 0.34, uDeep: 1.6 / 4 });
+const velvet = solid(VELVET, { piece: "velvet", across: [1 / 0.24, 1 / 0.24], uSheen: new THREE.Color(1.0, 0.26, 0.22), uFuzz: 0.34, uDeep: 1.6 / 4 });
 // Two roughnesses, at the dark and the light end of the leather's own picture of it.
-const glossy = (rough = [0.5, 0.5], uDeep = 0, across) => solid(GLOSSY, { across, uDeep, uRough: new THREE.Vector2(...rough) });
+const glossy = (rough = [0.5, 0.5], uDeep = 0, across, defines) => solid(GLOSSY, { across, uDeep, uRough: new THREE.Vector2(...rough) }, defines);
 // The roughness of the dullest and the brightest metal, how uneven wear makes it, and how the marks of wear run.
-const metal = (dull, polished, uWear, across, uGold = -1) => solid(METAL, { across, uWear, uGold, uRough: new THREE.Vector4(dull, polished, 0.10, 0.70) });
+const metal = (dull, polished, uWear, across, uGold = -1) => solid(METAL, { across, uWear, uGold, uRough: new THREE.Vector4(dull, polished, 0.10, 0.70) }, { ...BARE, EASE: 0.2 });
 const fluff = solid(FLUFF, {});
 const lens = (mesh) => {
   // before the hair, and in its way: brows behind the glass do not show
   mesh.renderOrder = -1;
-  return material(mesh, LENS, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor });
+  return material(mesh, LENS, {}, { defines: BARE, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor });
 };
 
 const LOOKS = {
-  body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10]),
-  belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.13, 1 / 0.13]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
-  glasses: metal(0.28, 0.28, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
+  body: skin, hat: velvet, shorts: velvet, lenses: lens, eyes: glossy([0.10, 0.10], 0, undefined, BARE),
+  belt: glossy([0.20, 0.58], 0.8 / 2, [1 / 0.08, 1 / 0.08]), buckle: metal(0.36, 0.22, 0.2, [3, 40]),
+  glasses: metal(0.18, 0.18, 0, [1, 1], 0.4), rings: metal(0.62, 0.11, 0.08, [9, 9]), bells: metal(0.62, 0.24, 0.2, [9, 9]),
 };
 // These throw no shade in the pictures: see shade.js.
 const LEFT_OUT = new Set(["rings", "bells", "lenses", "eyes"]);
 
-let dressed = false;
+let dressed = null;
 export function materialFor(mesh, files) {
   if (!dressed) {
-    dressed = true;
+    dressed = files;
     dress(files);
     hangShade(files.parts);
+    lieOn(files.parts);
   }
   const { part } = mesh.userData;
   if (!LEFT_OUT.has(part)) throwsShade(mesh);
   return (LOOKS[part] ?? (/trim|core|base/.test(part) ? fluff : glossy()))(mesh, files);
+}
+
+// ---- what toys put on the stage
+
+const KINDS = {
+  glossy: (rough) => glossy([rough, rough]),
+  metal: (rough) => metal(rough, rough, 0, [1, 1]),
+  velvet: () => velvet,
+  fluff: () => fluff,
+};
+
+export function toyMaterial(mesh, kind = "glossy", { tint = WHITE, map = null, rough = 0.5 } = {}) {
+  const made = KINDS[kind](rough)(mesh, dressed, { TOY: "", BARE: "", ...(map && { MAP: "" }) });
+  made.uniforms.uTint.value.setRGB(...tint);
+  if (map) made.uniforms.uMap = { value: map };
+  // the light in the pile of velvet has the colour of the cloth
+  if (made.uniforms.uSheen) made.uniforms.uSheen = { value: new THREE.Color(...tint) };
+  mesh.material = made;
+  return made;
 }

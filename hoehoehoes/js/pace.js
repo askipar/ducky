@@ -1,13 +1,13 @@
 // Keeps the picture moving at the display's rate. Quality goes down a step when this device cannot keep up: first in the
-// dark, before the light comes up, then as long as the page is open. When the graphics give out, the page starts again as
-// ?lite. ?quality=2 holds a level, ?debug shows the numbers.
+// dark, before the light comes up, then as long as the page is open. When the graphics give out, the page starts again in
+// its light version. ?quality=2 holds a level, ?debug shows the numbers.
 import { tellUser } from "./hud.js";
 import { sensor } from "./input.js";
-import { LITE, OFF, lowerQuality, quality, qualityPinned, renderer } from "./stage.js";
+import { LITE, LOWEST_QUALITY, OFF, lowerQuality, quality, qualityPinned, renderer } from "./stage.js";
 
 // Good enough is this share of what the display asks for, up to MOST frames a second. For SLOW_SECONDS in a row under
 // that, or once in the dark, the quality goes down one step, and two under half of it.
-const ENOUGH = 0.7, MOST = 60, SLOW_SECONDS = 3, HOPELESS = 14;
+const ENOUGH = 0.7, LEAST = 30, MOST = 60, SLOW_SECONDS = 3, HOPELESS = 14;
 const DARK_ROUNDS = 4, DARK_MS = 350, FIRST_FRAMES = 3, RELOAD_AFTER_MS = 1500;
 // Inside another page's frame the address is not ours to change, so the page never starts itself again there.
 const FRAMED = window.top !== window;
@@ -39,23 +39,33 @@ async function displayRate() {
     gaps.push(now - last);
     last = now;
   }
-  return 1000 / gaps.sort((a, b) => a - b)[gaps.length >> 1];
+  return Math.max(LEAST, 1000 / gaps.sort((a, b) => a - b)[gaps.length >> 1]);
+}
+
+// A phone that saves power or is hot, and a laptop low on battery, suddenly ask for half as many frames, however little there is
+// to draw. He stands still for a third of a second while this looks. Says whether this rate is good enough after all.
+async function displaySlowed(fps) {
+  const { render } = renderer;
+  renderer.render = () => {};
+  enough = ENOUGH * Math.min(MOST, await displayRate());
+  renderer.render = render;
+  return fps >= enough;
 }
 
 // Takes the quality down as far as this rate asks for. Returns false when it is at the bottom already.
 function down(fps) {
-  const moved = lowerQuality();
-  if (fps < enough / 2) lowerQuality();
-  return moved;
+  return lowerQuality(fps < enough / 2 ? 2 : 1);
 }
 
 // Starts the page again as ?lite. Returns false when the quality is held, so that it cannot reload for ever.
 function goLite(why) {
   if (qualityPinned || FRAMED) return false;
   tellUser(why);
-  const lighter = new URLSearchParams(location.search);
-  lighter.set("lite", "");
-  setTimeout(() => location.replace(`?${lighter}`), RELOAD_AFTER_MS);
+  setTimeout(() => {
+    // kept with this tab and not in the address, which people pass on
+    history.replaceState({ lite: true }, "");
+    location.reload();
+  }, RELOAD_AFTER_MS);
   return true;
 }
 
@@ -80,15 +90,25 @@ export async function keepPace() {
     slow = fps < enough && !document.hidden ? slow + 1 : 0;
     if (slow < SLOW_SECONDS) continue;
     slow = 0;
+    if (!qualityPinned && quality < LOWEST_QUALITY && await displaySlowed(fps)) continue;
     if (!down(fps) && fps < HOPELESS && goLite("Too slow here. Starting again with a lighter picture.")) return;
   }
 }
 
 // Safari drops a page's graphics when the scene is too much for it, and the figure is gone for good while the rest of the
 // page carries on. Starting again as ?lite brings it back.
+// But a phone also takes them from a page that nobody looks at, however light it is, and the page hears of it then or when it is
+// shown again: such a page starts again as it was.
+const AWAY_MS = 5000;
+let turned = -Infinity;
+document.addEventListener("visibilitychange", () => { turned = performance.now(); });
 renderer.domElement.addEventListener("webglcontextlost", () => {
   lost++;
-  if (!goLite("The graphics stopped. Starting again with a lighter picture.")) tellUser("The graphics stopped. Reload the page.");
+  if (!FRAMED && (document.hidden || performance.now() - turned < AWAY_MS)) {
+    const again = () => document.hidden || location.reload();
+    document.addEventListener("visibilitychange", again);
+    again();
+  } else if (!goLite("The graphics stopped. Starting again with a lighter picture.")) tellUser("The graphics stopped. Reload the page.");
 });
 // a browser that has lost its graphics too often hands out a dead one: nothing will ever be drawn
 if (renderer.getContext().isContextLost()) {

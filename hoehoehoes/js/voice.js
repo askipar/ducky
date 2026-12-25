@@ -105,6 +105,7 @@ export function* voice(rate, sounds, take = 1) {
       rough[i] = MAN.uneven + 0.05 * (1 - rise) + (s.creak ?? 0) * ease((u - 0.60) / 0.40);
       air[i] = max(air[i], 0.5 * s.hard * whisper * sin(PI * u) ** 0.7 * flap) + MAN.hiss * press[i];
     }
+    yield;
   }
   for (let i = 1; i < ticks; i++) mouth[i] ??= mouth[i - 1] ?? mouth.find(Boolean);
   mouth[0] ??= mouth.find(Boolean);

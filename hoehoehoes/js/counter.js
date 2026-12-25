@@ -1,12 +1,12 @@
 // The three counters at the right edge: the boinks, jiggles and hoes that everybody has made together.
 //
 // A counter shows what the others have made plus what was made on this page. What is made here shows at once and goes to
-// api/totals every few seconds; the answer says what the others have made since. api/totals is worker.js in the site's
+// api/totals every half minute; the answer says what the others have made since. api/totals is worker.js in the site's
 // repository, which also describes the numbers that are sent. Without a network the counters go on and the rest is sent
 // later. Where there are no shared totals they count this page's own from zero.
 // To try it with totals, run npx wrangler dev --local-protocol https in that repository.
 const TOTALS = "api/totals";
-const SEND_MS = 5000, REFRESH_MS = 10000, REST_MS = 120000, TIMEOUT_MS = 10000;
+const SEND_MS = 30000, REFRESH_MS = 30000, REST_MS = 120000, TIMEOUT_MS = 10000;
 const MAX_NEW = 200; // the most of one kind that worker.js takes at once
 const ROLL_MS = 300, FADE_MS = 600, DIGITS_BELOW = 1e7;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");

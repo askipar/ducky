@@ -8,18 +8,26 @@ const SHARE = 0.86;
 const TYPES = { avif: "image/avif", webp: "image/webp", json: "application/json" };
 
 // Phones and tablets take the pictures at half the size: at full size they fill 300 MB of graphics memory. ?lite does too.
-const SMALL = new URLSearchParams(location.search).has("lite") || matchMedia("(pointer: coarse)").matches;
+const SMALL = new URLSearchParams(location.search).has("lite") || Boolean(history.state?.lite) || matchMedia("(pointer: coarse)").matches;
 
-// Reads one file and reports every piece of it as it comes.
-async function read(path, count = () => {}) {
-  const answer = await fetch(path);
-  if (!answer.ok) throw new Error(`${path} did not load (${answer.status})`);
-  const reader = answer.body.getReader(), pieces = [];
-  for (let next = await reader.read(); !next.done; next = await reader.read()) {
-    pieces.push(next.value);
-    count(next.value.length);
+// Reads one file and reports every piece of it as it comes. What breaks off is asked for again after 1, 3 and 9 seconds.
+async function read(path, count = () => {}, wait = 1000) {
+  const pieces = [];
+  try {
+    const answer = await fetch(path);
+    if (!answer.ok) throw new Error(`${path} did not load (${answer.status})`);
+    const reader = answer.body.getReader();
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      pieces.push(next.value);
+      count(next.value.length);
+    }
+    return new Blob(pieces, { type: TYPES[path.split(".").pop()] });
+  } catch (error) {
+    if (wait > 9000) throw error;
+    for (const piece of pieces) count(-piece.length);
+    await new Promise((done) => setTimeout(done, wait));
+    return read(path, count, 3 * wait);
   }
-  return new Blob(pieces, { type: TYPES[path.split(".").pop()] });
 }
 
 // Decodes a picture off the main thread. A browser that cannot do it that way loads the file as a plain picture.

@@ -1,8 +1,15 @@
 // What moves him: fingers and the mouse that take hold of his flesh, taps, arrow keys, and the phone's motion sensor (shake
 // and tilt).
+//
+// For the toys:
+//   borrowHands(by, fn)   fn(what, event) is told of every pointer first: "down" (not on a button), "move" (also without a
+//                         button pressed) and "up". Where it returns true for "down", that finger is the toy's until it is up
+//                         and does not take hold of him. null gives them back
+//   under(x, y)           what of him is under a place of the window, in pixels: [x, y, z] as he stands at rest, or null
 import * as THREE from "../vendor/three/build/three.module.js";
-import { bat, drive, laugh, nudge, touch, twitch } from "./physics.js";
+import { bat, drive, laugh, meets, nudge, touch, twitch } from "./physics.js";
 import { camera, metresPerPixel } from "./stage.js";
+import { onReturn } from "./toys.js";
 
 const SHAKE_GAIN = 1.5, TILT_GAIN = 0.35, GRAVITY_BLEND = 0.04, GRAVITY = 9.81;
 // A drag that starts beside him, or on something that does not wobble, shakes all of him by this share.
@@ -50,7 +57,20 @@ addEventListener("click", (e) => {
 });
 
 // Each finger holds the flesh it landed on, so two fingers pull at two places.
-const hands = new Map(), caster = new THREE.Raycaster(), spot = new THREE.Vector2();
+const hands = new Map(), caster = new THREE.Raycaster(), spot = new THREE.Vector2(), borrowers = new Map();
+
+export function borrowHands(by, fn) {
+  if (fn) borrowers.set(by, fn);
+  else borrowers.delete(by);
+}
+onReturn((by) => borrowers.delete(by));
+const told = (what, e) => [...borrowers.values()].map((fn) => fn(what, e)).includes(true);
+
+function rayAt(x, y) {
+  caster.setFromCamera(spot.set(2 * x / innerWidth - 1, 1 - 2 * y / innerHeight), camera);
+  return caster.ray;
+}
+export const under = (x, y) => meets(rayAt(x, y));
 
 function letGo(id) {
   const hand = hands.get(id);
@@ -62,11 +82,12 @@ function letGo(id) {
 addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || e.target.closest?.("button, a, dialog")) return;
   letGo(e.pointerId);
-  caster.setFromCamera(spot.set(2 * e.clientX / innerWidth - 1, 1 - 2 * e.clientY / innerHeight), camera);
-  hands.set(e.pointerId, { hold: touch(caster.ray), fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, at: e.timeStamp, far: 0 });
+  if (told("down", e)) return;
+  hands.set(e.pointerId, { hold: touch(rayAt(e.clientX, e.clientY)), fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, at: e.timeStamp, far: 0 });
 });
 
 addEventListener("pointermove", (e) => {
+  told("move", e);
   const hand = hands.get(e.pointerId);
   if (!hand) return;
   // a button let go where the page could not see it
@@ -79,13 +100,17 @@ addEventListener("pointermove", (e) => {
 });
 
 addEventListener("pointerup", (e) => {
+  told("up", e);
   const hand = letGo(e.pointerId);
   if (!hand?.hold || hand.far > TAP_PX || e.timeStamp - hand.at > TAP_MS) return;
   if (TICKLES.test(hand.hold.name)) laugh();
   else if (TWITCHES.test(hand.hold.name)) twitch(hand.hold.place.x > 0 ? 1 : -1);
   else if (hand.hold.name === "bobble") bat();
 });
-addEventListener("pointercancel", (e) => letGo(e.pointerId));
+addEventListener("pointercancel", (e) => {
+  told("up", e);
+  letGo(e.pointerId);
+});
 addEventListener("blur", () => [...hands.keys()].forEach(letGo));
 
 addEventListener("keydown", (e) => {

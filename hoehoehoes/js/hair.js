@@ -11,7 +11,7 @@
 //
 // Movement. The strands of a patch, a spot of skin 16 mm wide, move with it. Each frame Patches works out on the
 // processor where every patch has gone, how it has turned and how far the ends of its hair lag behind, and hands that to
-// the vertex shader as a small texture. winds is a set of functions that push the hair about.
+// the vertex shader as a small texture. What blows on it and how heavy it is, world.js says.
 //
 // Light. For each lamp the vertex shader works out what a hair sends to the camera: light off its surface, a tinted
 // highlight from inside it, and light that comes through it from behind, which makes white hair glow at the edges. These
@@ -19,7 +19,13 @@
 // simple curves. A hair also lets through what lies behind it, most of it if it is white, so it covers less than its
 // width. The share of each lamp that gets to a place in the hair and the light that comes from all round are baked.
 import * as THREE from "../vendor/three/build/three.module.js";
-import { OFF, pixel, strands } from "./stage.js";
+import { frame, speed } from "./clock.js";
+import { knows } from "./extras.js";
+import { PARTY_CODE, party } from "./party.js";
+import { bends, drawn, shareAt } from "./poses.js";
+import { SNOW_CODE, snowy } from "./snow.js";
+import { EXPOSURE, OFF, house, pixel, strands } from "./stage.js";
+import { extra, winds } from "./world.js";
 
 // How each part behaves. lift is how much nearer in depth it is drawn, in metres, so that skin which bulges up under it
 // does not come through. hz and damping are the spring that its ends hang on; ends is the length in metres that lags by
@@ -28,17 +34,18 @@ import { OFF, pixel, strands } from "./stage.js";
 // goes round from hair to hair than the bake holds: measured against the path-traced photographs.
 const KINDS = {
   fur: { lift: 0.004, hz: 5.2, damping: 0.35, ends: 0.035, gloss: 0.28, clear: 0.80, dense: 0, white: 1 },
-  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 2.05 },
+  beard: { lift: 0.012, hz: 2.4, damping: 0.22, ends: 0.10, gloss: 0.26, clear: 0.5, dense: 1, white: 1.9 },
   trim: { lift: 0.006, hz: 6.0, damping: 0.4, ends: 0.022, gloss: 0.30, clear: 0.3, dense: 1, white: 1.5 },
 };
 // Strands to an instance: a graphics card is slow with thousands of tiny ones. Under FINE metres a pixel the curves are
 // drawn with twice as many pieces.
-const BATCH = 16, FINE = 0.00042;
+const BATCH = 16, FINE = 0.00060;
 const PATCHES_ACROSS = 128, STRANDS_ACROSS = 1024, WIDEST = 4096, LONGEST_CODE = 12, TEXELS = 6;
 const MAX_STEP = 1 / 30, STILL = 1e-5;
 
-// fn(x, y, z, push) adds to push, an acceleration in m/s2, what blows on the hair at that place of the page's space.
-export const winds = new Set();
+// For records of him: how far the ends of the hair lag behind, three numbers to a patch. watcher(lag) is called once a picture
+// with all of them; while `shown` holds such a list, that is what the hair does.
+export const hairLag = { count: 0, watcher: null, shown: null };
 
 // ---- reading the file
 
@@ -127,8 +134,11 @@ function between(knots, stops) {
 // The first `count` strands of a part, farthest first, as two textures of whole numbers. Each stop along a strand is a
 // texel: where it is from the root, which way the strand runs there, and how much of each lamp and of the room gets to
 // it. Each strand is another: its patch, thickness, length, colour, the light round it and where in the patch it grows.
+// Long hair of the beard hangs forward but starts far behind the moustache, and there it is dark: it counts as being where
+// its first third is.
 function comb(about, part, middle, data, count) {
   const k = part.points, stops = 2 * k - 1, tier = part.count / about.tiers, reach = part.step * (k - 1);
+  const early = part.name === "beard" ? Math.ceil(k / 3) : k;
   const plane = (name) => unpack(data, about.planes[part.strand[name]], count);
   const [e0, e1, e2] = about.frame, step = plane("step"), hopLow = plane("hop_low"), hopHigh = plane("hop_high");
   const rootX = plane("x"), rootY = plane("y"), rootZ = plane("z");
@@ -153,7 +163,7 @@ function comb(about, part, middle, data, count) {
       points[to] = points[to - 3] + (a * e0[0] + b * e1[0] + c * e2[0]) * size;
       points[to + 1] = points[to - 2] + (a * e0[1] + b * e1[1] + c * e2[1]) * size;
       points[to + 2] = points[to - 1] + (a * e0[2] + b * e1[2] + c * e2[2]) * size;
-      order[i] += points[to + 2] / k;
+      if (j < early) order[i] += points[to + 2] / early;
     }
   }
   for (let i = 0, spot = 0; i < count; i++) {
@@ -238,6 +248,13 @@ uniform vec3 uLampAt[LAMPS], uLampAim[LAMPS], uLampRight[LAMPS], uLampUp[LAMPS],
 uniform float uLight;
 varying vec4 vColor;
 varying vec2 vAcross;
+${PARTY_CODE}
+${SNOW_CODE}
+#if defined(PARTY) || defined(SNOW)
+// Where the middle of a patch is at rest (0), and which way its skin faces there (1).
+uniform highp sampler2D uPlaces;
+vec3 atRest(int i, int k) { return texelFetch(uPlaces, ivec2((i % ${PATCHES_ACROSS}) * 2 + k, i / ${PATCHES_ACROSS}), 0).xyz; }
+#endif
 
 const vec3 LUMA = vec3(0.3, 0.55, 0.15), SET = vec3(0.07, 0.05, 0.035);
 
@@ -276,6 +293,11 @@ void main() {
   vec3 root = (bytes(about.w).xyz * 255.0 - 128.0) / 127.0 * uRoot;
   vec4 px = patchAt(spot, 0), py = patchAt(spot, 1), pz = patchAt(spot, 2), q = patchAt(spot, 3), lag = patchAt(spot, 4);
   vec4 under = patchAt(spot, 5);
+  #ifdef SNOW
+  // wet hair hangs, and so does what bears a load
+  vec2 snow = snowAt(atRest(spot, 0) + root + bend);
+  lag.y -= 0.030 * snow.y + 0.015 * min(snow.x, 1.0);
+  #endif
   vec3 foot = vec3(dot(px, vec4(root, 1.0)), dot(py, vec4(root, 1.0)), dot(pz, vec4(root, 1.0)));
   vec3 rise = turned(q, bend), along = turned(q, way);
   if (uStations > 1) {
@@ -307,8 +329,18 @@ void main() {
   along = normalize(along + lag.xyz * 2.0 * pull / uEnds);
   vec3 here = foot + rise, eye = normalize(cameraPosition - here);
 
+  #if defined(PARTY) || defined(SNOW)
+  vec3 facing = turned(q, atRest(spot, 1));
+  #endif
+  #ifdef SNOW
+  // it lies on the hairs that are on top, at first on a few of them
+  float holds = smoothstep(-0.35, 0.6, facing.y + 0.55 * uDense);
+  float frost = clamp(1.5 * sqrt(snow.x) * holds - 0.7 * fract(float(hair) * 0.618034), 0.0, 1.0);
+  color *= 1.0 - 0.45 * snow.y;
+  light *= 1.0 - 0.30 * snow.y;
+  #endif
   // how much a hair of this colour takes from light that crosses it, and how slowly light goes from hair to hair
-  float pale = log(max(dot(color, LUMA), 0.002)), slow = 2.0 * (0.2 + 0.058 * pale * pale);
+  float pale = log(max(dot(color, LUMA), 0.002)), slow = 2.0 * (0.12 + 0.058 * pale * pale);
   vec3 dark = log(max(color, vec3(0.002))), take = dark * dark / 32.6;
   float tv = dot(along, eye), cv = sqrt(max(1.0 - tv * tv, 0.0)), slant = 1.0 / sqrt(1.0 - 0.416 * tv * tv);
   vec3 once = exp(-1.9 * slant * take), twice = exp(-3.6 * slant * take);
@@ -332,17 +364,48 @@ void main() {
       behind += power * lobe(x - 0.035, 0.25 * gloss2 * c2 + wide2) * exp(-3.53 - (4.155 + 1.265 * around) * around) * once;
     }
   }
+  #ifdef PARTY
+  // of the party lights nobody has baked how much gets here: about as much as of the room's
+  float gets = 0.35 + 0.65 * room;
+  vec3 beams = vec3(0.0);
+  for (int i = 0; i < BEAMS; i++) {
+    vec3 l, power = beamLight(i, here, l) * gets * smoothstep(-0.25, 0.45, dot(facing, l));
+    beams += power;
+    float tl = dot(along, l), cl = sqrt(max(1.0 - tl * tl, 0.0)), x = tl + tv, c2 = max(cl * cv, 0.03);
+    float around = clamp((dot(l, eye) - tl * tv) / c2, -1.0, 1.0), graze = 1.0 - sqrt(c2), g2 = graze * graze;
+    front += 3.14159 * gets * power * (lobe(x + 0.07, gloss2 * c2 + 0.002) * (0.0115 + 0.3 * g2 * g2 * graze)
+                                       + lobe(x - 0.14, 4.0 * gloss2 * c2 + 0.002) * exp(6.3 * around - 9.24) * twice);
+  }
+  #endif
   // what goes straight through is left to what is there already; the rest of the light from all round is sent on
   vec3 clear = 0.86 * uClear * once;
   float hides = 1.0 - dot(clear, LUMA);
   vec3 sent = front + light * uWhite * open * lag.w * (0.073 + 0.06 * twice + 0.86 * (1.0 - uClear) * once);
+  #ifdef PARTY
+  sent += beams * dot(light, LUMA) * uWhite * (0.073 + 0.06 * twice + 0.86 * (1.0 - uClear) * once);
+  #endif
   vec3 back = mix(mix(SET, under.rgb * lag.w, smoothstep(0.0, 0.4, under.w)), sent / hides, uDense);
   sent += behind + (clear - dot(clear, LUMA)) * back;
+  #ifdef SNOW
+  vec3 white = vec3(open * lag.w);
+  #ifdef PARTY
+  white += beams;
+  #endif
+  white *= vec3(0.87, 0.84, 0.80);
+  sent = mix(sent, white, frost);
+  hides = mix(hides, 1.0, frost);
+  // and what lies behind it is as white
+  back = mix(back, white, max(0.8 * frost, smoothstep(0.3, 0.7, snowHere(atRest(spot, 0) + root, facing))));
+  #endif
 
   // A ribbon that faces the camera, a pixel wider than the hair on either side. The canvas holds what the film shows, not
   // light, and hairs lie on it one over the other. So a hair gets the colour of a pile so deep that nothing shows behind
   // it, and the cover with which it takes as many hairs on the canvas as in the light to come most of the way there.
-  float wide = 2.0 * size.z * uRadius * uWiden * mix(1.0, 0.25, s) / uPixel, middle = wide < 2.0 ? wide - 0.25 * wide * wide : 1.0;
+  float wide = 2.0 * size.z * uRadius * uWiden * mix(1.0, 0.25, s) / uPixel;
+  #ifdef SNOW
+  wide *= 1.0 + 1.5 * frost;
+  #endif
+  float middle = wide < 2.0 ? wide - 0.25 * wide * wide : 1.0;
   vec3 deep = sent / hides, bare = shown(back), pile = shown(deep), most = shown(mix(deep, back, ${LEFT}));
   float gap = dot(bare - pile, LUMA), share = abs(gap) < 0.02 ? ${LEFT} : clamp(dot(most - pile, LUMA) / gap, 0.02, 0.98);
   float cover = 1.0 - pow(1.0 - hides * middle, log(share) / log(${LEFT}));
@@ -397,8 +460,13 @@ class Patches {
     model.traverse((ob) => { skeleton ??= ob.skeleton ?? null; });
     this.bones = about.bones.map((name) => {
       const i = skeleton ? skeleton.bones.findIndex((bone) => bone.name === name) : -1;
-      return i < 0 ? null : { bone: skeleton.bones[i], back: skeleton.boneInverses[i] };
+      if (i < 0) return null;
+      // the fur of the hat goes with the hat, which has a bone of its own on his head (physics.js)
+      const hat = part.name === "trim" && name === "head" ? skeleton.bones[i].getObjectByName("hat") : null;
+      return { bone: hat ?? skeleton.bones[i], back: skeleton.boneInverses[i] };
     });
+    this.root = about.bones.indexOf("root");
+    this.still = Float32Array.from({ length: 4 * n * this.stations }, (_, k) => shareAt(this.middle[3 * (k >> 2) + 1])[k & 3]);
     this.moves = new Float32Array(12 * this.bones.length);
     this.turns = new Uint8Array(this.bones.length);
     // a way along the skin, square to the way it faces; the way to each lamp and what it gives; and all they give at rest
@@ -422,6 +490,8 @@ class Patches {
       this.atRest[i] = total + 0.15;
       this.out.set(this.under.subarray(3 * i, 3 * i + 3), 4 * TEXELS * i + 20);
     }
+    this.first = hairLag.count;
+    hairLag.count += 3 * n;
     this.tip = new Float32Array(3 * n);
     this.speed = new Float32Array(3 * n);
     this.before = new Float32Array(3 * n);
@@ -429,7 +499,8 @@ class Patches {
   }
 
   update(dt, eye) {
-    const { moves, turns, bones, n, stations, middle, normal, along, joints, shares, slopes, lamps, out } = this;
+    const { moves, turns, bones, n, stations, middle, normal, along, joints, shares, slopes, lamps, out, still } = this;
+    const root = bends.uBends.value ? this.root : -1, { hips, chest } = drawn;
     for (let i = 0; i < bones.length; i++) {
       const e = matrix.identity().elements;
       if (bones[i]) matrix.multiplyMatrices(bones[i].bone.matrixWorld, bones[i].back);
@@ -443,7 +514,19 @@ class Patches {
       for (let k = 0; k < 4; k++) {
         const w = shares[4 * i + k], b = joints[4 * i + k], o = 12 * b, s = 12 * i + 3 * k;
         let u = moves[o + 3], v = moves[o + 7], t = moves[o + 11];
-        if (turns[b]) {
+        if (b === root) {
+          // still flesh, part of the way between the frames of his hips and his chest: see poses.js
+          const h = still[4 * i], c = still[4 * i + 1], hg = still[4 * i + 2], cg = still[4 * i + 3];
+          const hu = hips[0] * x + hips[1] * y + hips[2] * z + hips[3], cu = chest[0] * x + chest[1] * y + chest[2] * z + chest[3];
+          const hv = hips[4] * x + hips[5] * y + hips[6] * z + hips[7], cv = chest[4] * x + chest[5] * y + chest[6] * z + chest[7];
+          const ht = hips[8] * x + hips[9] * y + hips[10] * z + hips[11], ct = chest[8] * x + chest[9] * y + chest[10] * z + chest[11];
+          u = h * hu + c * cu;
+          v = h * hv + c * cv;
+          t = h * ht + c * ct;
+          a0 += w * (h * hips[0] + c * chest[0]); a1 += w * (h * hips[1] + c * chest[1] + hg * hu + cg * cu); a2 += w * (h * hips[2] + c * chest[2]);
+          b0 += w * (h * hips[4] + c * chest[4]); b1 += w * (h * hips[5] + c * chest[5] + hg * hv + cg * cv); b2 += w * (h * hips[6] + c * chest[6]);
+          c0 += w * (h * hips[8] + c * chest[8]); c1 += w * (h * hips[9] + c * chest[9] + hg * ht + cg * ct); c2 += w * (h * hips[10] + c * chest[10]);
+        } else if (turns[b]) {
           u += moves[o] * x + moves[o + 1] * y + moves[o + 2] * z;
           v += moves[o + 4] * x + moves[o + 5] * y + moves[o + 6] * z;
           t += moves[o + 8] * x + moves[o + 9] * y + moves[o + 10] * z;
@@ -498,6 +581,24 @@ class Patches {
     this.texture.needsUpdate = true;
   }
 
+  // Where every patch is at rest and which way it faces, as the shaders want to know for snow and party lights.
+  places() {
+    const { n, middle, normal } = this, rows = Math.ceil(n / PATCHES_ACROSS), data = new Float32Array(8 * PATCHES_ACROSS * rows);
+    for (let i = 0; i < n; i++) {
+      data.set(middle.subarray(3 * i, 3 * i + 3), 8 * i);
+      data.set(normal.subarray(3 * i, 3 * i + 3), 8 * i + 4);
+    }
+    const texture = new THREE.DataTexture(data, 2 * PATCHES_ACROSS, rows, THREE.RGBAFormat, THREE.FloatType);
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  // Writes down how far the ends lag.
+  read(to) {
+    const { n, out, first } = this;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) to[first + 3 * i + k] = out[4 * TEXELS * i + 16 + k];
+  }
+
   // The ends of a patch's hair hang on a spring from the skin, which is now at (x, y, z).
   hang(i, x, y, z, dt) {
     const { tip, speed, before, pull, drag, out } = this, at = 3 * i, to = 4 * TEXELS * i + 16;
@@ -506,8 +607,15 @@ class Patches {
       tip[at + 1] = before[at + 1] = y;
       tip[at + 2] = before[at + 2] = z;
     }
-    push.set(0, 0, 0);
-    for (const blow of winds) blow(x, y, z, push);
+    if (hairLag.shown) {
+      const from = this.first + at;
+      tip[at] = (before[at] = x) + hairLag.shown[from];
+      tip[at + 1] = (before[at + 1] = y) + hairLag.shown[from + 1];
+      tip[at + 2] = (before[at + 2] = z) + hairLag.shown[from + 2];
+      speed[at] = speed[at + 1] = speed[at + 2] = dt = 0;
+    }
+    push.copy(extra);
+    if (dt > 0) for (const blow of winds) blow(x, y, z, push, frame.to);
     if (dt > 0) {
       const less = 1 / (1 + drag * dt + pull * dt * dt), k = pull * dt * less, d = drag * less;
       speed[at] = speed[at] * less + k * (x - tip[at]) + d * (x - before[at]) + push.x * dt * less;
@@ -553,13 +661,17 @@ function grow(about, part, data, model, lamps) {
     uSpans: { value: spans }, uReach: { value: 1 }, uStep: { value: part.step * (part.points - 1) }, uRoot: { value: part.root },
     uRadius: { value: part.radius }, uWiden: { value: 1 }, uLift: { value: kind.lift }, uEnds: { value: kind.ends },
     uGloss: { value: kind.gloss }, uClear: { value: kind.clear }, uDense: { value: kind.dense }, uWhite: { value: kind.white }, uLight: { value: part.light },
-    uRoom: { value: about.room }, uFloor: { value: about.floor }, toneMappingExposure: { value: 1 },
+    uRoom: { value: about.room }, uFloor: { value: about.floor }, toneMappingExposure: { value: EXPOSURE }, ...house, ...party, ...snowy, uPlaces: { value: null },
   };
   const material = new THREE.ShaderMaterial({ name: "hair " + part.name, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms,
                                               transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide });
-  const coarse = ribbons(spans, 2), fine = ribbons(spans, 1), mesh = new THREE.Mesh(coarse, material);
+  // Arm's chips have room for 180 MB of vertices a picture, and all of the coat in fine curves fills it. On the small glass of
+  // a phone only the long hairs of the beard look any different
+  const long = part.points > 6 || !matchMedia("(pointer: coarse)").matches;
+  const coarse = ribbons(spans, 2), fine = long ? ribbons(spans, 1) : coarse, mesh = new THREE.Mesh(coarse, material);
   mesh.name = "hair_" + part.name;
   mesh.frustumCulled = false;
+  knows(mesh, material, () => { uniforms.uPlaces.value = patches.places(); });
   // fewer strands are drawn wider, so that a coat stays nearly as thick
   const thin = (share) => {
     const tiers = Math.max(1, Math.round(share * about.tiers)), count = tiers * part.count / about.tiers;
@@ -588,14 +700,18 @@ export function hairFor(model, { hair } = {}) {
   if (OFF.has("hair") || !hair) return group;
   const { about } = hair, data = new Uint8Array(hair.data), lamps = lampUniforms(about.lamps);
   const parts = about.parts.map((part) => grow(about, part, data, model, lamps));
-  let last = 0;
+  let last = 0, all = null;
   const settle = (renderer, scene, camera) => {
-    const now = performance.now(), dt = last ? Math.min((now - last) / 1000, MAX_STEP) : 0;
+    const now = performance.now(), dt = last ? Math.min((now - last) / 1000, MAX_STEP) * speed() : 0;
     last = now;
     for (const { mesh, patches, coarse, fine } of parts) {
       patches.update(dt, camera.position);
       mesh.geometry = pixel.value < FINE ? fine : coarse;
     }
+    if (!hairLag.watcher || hairLag.shown) return;
+    all ??= new Float32Array(hairLag.count);
+    for (const { patches } of parts) patches.read(all);
+    hairLag.watcher(all);
   };
   parts.forEach(({ mesh }, i) => {
     mesh.renderOrder = i + 1;

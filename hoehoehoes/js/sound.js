@@ -10,22 +10,29 @@
 //   playLaugh()               ho ho ho, in time with LAUGH of physics.js
 //
 // For the toys:
-//   play(name, options)       one of SOUNDS below, or one of your own. Options, all optional: gain (1); rate (1), how much
-//                             faster and higher; hz, the pitch to play it at instead, for sounds that have one; pan, -1 the
-//                             viewer's left to 1 the right; at, when, by now(); take, which version, else any; fade, seconds
-//                             to come in. Returns null if it cannot be heard, else { set, stop }: set({ gain, rate, pan },
-//                             seconds) goes there smoothly, stop(seconds) fades it out. Sounds that go round play on until
-//                             they are stopped.
+//   play(name, options)       one of SOUNDS below, or one of your own. Options, all optional: by, the toy's name, whose
+//                             channel it goes through; gain (1); rate (1), how much faster and higher; hz, the pitch to play
+//                             it at instead, for sounds that have one; pan, -1 the viewer's left to 1 the right; at, when, by
+//                             now(), exact to the sample; take, which version, else any; fade, seconds to come in. Returns
+//                             null if it cannot be heard, else { set, stop }: set({ gain, rate, pan }, seconds) goes there
+//                             smoothly, stop(seconds) fades it out. Sounds that go round play on until they are stopped.
+//   channel(by, gain, seconds)  how loud all that the toy plays is, 1 to begin with
+//   duck(by, gain, seconds)   how loud the page's own sounds are (boinks, slaps, bells, laughs) while the toy plays something:
+//                             1 is as usual, null gives it back
 //   addSound(name, sound)     a sound of your own, described as in SOUNDS; make is a generator function, see signal.js
 //   prepare(...names)         has sounds worked out ahead, so that the first one is not missed
-//   now()                     the sound's clock in seconds, which keeps better time than the page's: for beats, give play an
-//                             `at` a tenth of a second or so ahead
-//   slow(pace, seconds)       slows and deepens everything that sounds and will sound: 1 as it is, 0.25 for slow motion
-//   onSound(fn)               fn(on) when the button turns the sound on or off, and at once if it is on
-//   mixer()                   { context, input } for nodes of your own: what goes into input gets the room and the limiter.
-//                             null while the sound is off
+//   now()                     seconds, by the clock that everything keeps time by (clock.js): for beats, give play an `at` a
+//                             tenth of a second or so ahead
+//   onSound(fn)               fn(on) when the button turns the sound on or off, and at once if it is on. Returns a function
+//                             that ends it.
+//   mixer(by)                 { context, input } for nodes of your own: what goes into input goes through the toy's channel and
+//                             gets the room and the limiter. null while the sound is off. inRealTime(at) of clock.js says when
+//                             a time is for these nodes; in slow motion they are yours to slow, see onPace
+// In slow motion (pace of clock.js) everything that sounds is slower and deeper, and what is yet to come comes later.
+import { inRealTime, now, onCard, onPace, runWith, speed } from "./clock.js";
 import { echoes } from "./echo.js";
 import { LAUGH } from "./physics.js";
+import { onReturn } from "./toys.js";
 import { hoHoHo, say } from "./voice.js";
 import { boink, chime, pop, rain, shake, shutter, sleighBell, slap, snow, thump, thunder, whoosh, wind } from "./waves.js";
 
@@ -72,18 +79,59 @@ const ROOM = 0.34, LOUD = 0.85, TURN_S = 0.04;
 // The usual speeds of a boink, a slap and a knock, in metres a second, and the shortest time between two.
 const USUAL = { boink: 0.45, slap: 0.7, knock: 0.35 }, GAP = { boink: 0.10, slap: 0.16, knock: 0.028 };
 
-const button = document.getElementById("sound");
-const alive = new Set(), waiting = [], listeners = [], next = {};
-let context = null, input = null, master = null, on = false, pace = 1, busy = false;
+// Seconds that a sound may be off by before it is worth starting it again when the pace changes.
+const SOON = 0.004;
 
-export const now = () => context?.currentTime ?? 0;
-export const mixer = () => (on ? { context, input } : null);
-const audible = () => on && context.state === "running" && !document.hidden;
+const button = document.getElementById("sound");
+const alive = new Set(), waiting = [], listeners = new Set(), next = {}, channels = new Map(), ducks = new Map();
+let context = null, input = null, master = null, on = false, busy = false;
+
+export { now };
+export const mixer = (by = "") => (on ? { context, input: channelOf(by).node } : null);
+const audible = () => on && onCard() && context.state === "running" && !document.hidden;
 
 export function onSound(fn) {
-  listeners.push(fn);
+  listeners.add(fn);
   if (on) fn(true);
+  return () => listeners.delete(fn);
 }
+
+// ---- the channels. The page's own sounds have the one without a name.
+
+function channelOf(by) {
+  if (!channels.has(by)) channels.set(by, { gain: 1, node: null });
+  const one = channels.get(by);
+  if (context && !one.node) {
+    one.node = new GainNode(context, { gain: one.gain });
+    one.node.connect(input);
+  }
+  return one;
+}
+
+const glide = (param, value, seconds) => param.setTargetAtTime(value, context.currentTime, Math.max(0.004, seconds / 3));
+
+export function channel(by, gain, seconds = 0.1) {
+  const one = channelOf(by);
+  one.gain = gain;
+  if (one.node) glide(one.node.gain, gain, seconds);
+}
+
+export function duck(by, gain, seconds = 0.3) {
+  if (gain === null) ducks.delete(by);
+  else ducks.set(by, gain);
+  channel("", Math.min(1, ...ducks.values()), seconds);
+}
+
+// A toy that is turned off falls silent at once.
+onReturn((by) => {
+  if (ducks.has(by)) duck(by, null);
+  for (const voice of alive) if (voice.by === by) voice.stop(0.1);
+  const { node } = channels.get(by) ?? {};
+  channels.delete(by);
+  if (!node) return;
+  glide(node.gain, 0, 0.1);
+  setTimeout(() => node.disconnect(), 400);
+});
 
 export function addSound(name, sound) {
   SOUNDS.set(name, { takes: [{}], ...sound });
@@ -134,7 +182,7 @@ function work() {
 
 // ---- playing them
 
-export function play(name, { gain = 1, rate = 1, hz = 0, pan = 0, at = 0, take = null, fade = 0 } = {}) {
+export function play(name, { by = "", gain = 1, rate = 1, hz = 0, pan = 0, at = 0, take = null, fade = 0 } = {}) {
   const sound = SOUNDS.get(name);
   if (!sound || !audible()) return null;
   const version = take ?? pick(sound), buffer = sound.made?.[version];
@@ -142,29 +190,40 @@ export function play(name, { gain = 1, rate = 1, hz = 0, pan = 0, at = 0, take =
     want(name, version, true);
     return null;
   }
-  const source = new AudioBufferSourceNode(context, { buffer, loop: Boolean(sound.round) }), level = new GainNode(context, { gain: fade ? 0 : gain });
-  const place = new StereoPannerNode(context, { pan }), start = Math.max(at, context.currentTime);
-  const voice = { source, rate: hz ? hz / sound.hz : rate };
-  source.playbackRate.value = voice.rate * pace;
-  if (fade) level.gain.setTargetAtTime(gain, start, fade / 3);
-  source.connect(level).connect(place).connect(input);
-  source.start(start);
+  const level = new GainNode(context, { gain: fade ? 0 : gain }), place = new StereoPannerNode(context, { pan });
+  const voice = { by, at: Math.max(at, now()), rate: hz ? hz / sound.hz : rate, source: null, begin, stop, over: false };
+  level.connect(place).connect(channelOf(by).node);
   alive.add(voice);
-  source.onended = () => {
-    alive.delete(voice);
-    place.disconnect();
-  };
-  const glide = (param, value, seconds) => param.setTargetAtTime(value, context.currentTime, Math.max(0.004, seconds / 3));
+  begin();
+  function begin() {
+    const start = Math.max(inRealTime(voice.at), context.currentTime), source = new AudioBufferSourceNode(context, { buffer, loop: Boolean(sound.round) });
+    if (voice.source) {
+      voice.source.onended = null;
+      voice.source.stop();
+      voice.source.disconnect();
+    }
+    voice.source = source;
+    source.playbackRate.value = voice.rate * speed();
+    if (fade) level.gain.cancelScheduledValues(0).setValueAtTime(0, 0).setTargetAtTime(gain, start, fade / 3);
+    source.connect(level);
+    source.start(start);
+    source.onended = () => {
+      alive.delete(voice);
+      place.disconnect();
+    };
+  }
+  function stop(seconds = 0.06) {
+    voice.over = true;
+    glide(level.gain, 0, seconds);
+    voice.source.stop(context.currentTime + 2 * seconds + 0.02);
+  }
   return {
     set(to, seconds = 0.06) {
       if (to.gain !== undefined) glide(level.gain, to.gain, seconds);
       if (to.pan !== undefined) glide(place.pan, to.pan, seconds);
-      if (to.rate !== undefined) glide(source.playbackRate, (voice.rate = to.rate) * pace, seconds);
+      if (to.rate !== undefined) glide(voice.source.playbackRate, (voice.rate = to.rate) * speed(), seconds);
     },
-    stop(seconds = 0.06) {
-      glide(level.gain, 0, seconds);
-      source.stop(context.currentTime + 2 * seconds + 0.02);
-    },
+    stop,
   };
 }
 
@@ -175,10 +234,13 @@ function pick(sound) {
   return (sound.last = others[Math.floor(Math.random() * others.length)] ?? 0);
 }
 
-export function slow(to, seconds = 0.15) {
-  pace = to;
-  for (const { source, rate } of alive) source.playbackRate.setTargetAtTime(rate * pace, context.currentTime, Math.max(0.004, seconds / 3));
-}
+// What sounds already goes at the new pace; what is yet to come starts when it is due now.
+onPace((pace) => {
+  for (const voice of alive) {
+    if (inRealTime(voice.at) < context.currentTime + SOON) glide(voice.source.playbackRate, voice.rate * pace, 0.03);
+    else if (!voice.over) voice.begin();
+  }
+});
 
 // True if enough time has passed since the last sound of this kind, and then counts from now.
 function free(kind, key = kind) {
@@ -219,7 +281,12 @@ export function playLaugh() {
 // ---- the room, the limiter and the button
 
 function open() {
+  // without this an iPhone whose ring switch is on silent plays nothing
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
   context = new AudioContext({ latencyHint: "interactive" });
+  const told = () => runWith(context, context.state === "running");
+  context.addEventListener("statechange", told);
+  told();
   input = new GainNode(context);
   master = new GainNode(context, { gain: 0 });
   const room = new ConvolverNode(context, { disableNormalization: true }), wet = new GainNode(context, { gain: ROOM });
@@ -247,9 +314,18 @@ function turn(to) {
     context.resume().catch(() => turn(false));
     if (!busy) work();
   } else {
+    // what is cut short now is not to go on when the sound comes back
+    for (const voice of alive) if (!voice.source.loop) voice.stop(TURN_S);
     setTimeout(() => !on && context.suspend(), 3000 * TURN_S);
   }
-  for (const fn of listeners) fn(on);
+  for (const fn of listeners) {
+    try {
+      fn(on);
+    } catch (error) {
+      // a toy that fails does not take the sound from all the others
+      console.error("a toy could not follow the sound button:", error);
+    }
+  }
 }
 
 // Quiet while nobody looks. A phone call stops the sound, too, and it needs a touch to come back.
@@ -257,6 +333,8 @@ function wake() {
   if (!on) return;
   if (document.hidden) context.suspend();
   else if (context.state !== "running") context.resume().catch(() => {});
+  // iPhones: it says running and stands still; only stopping and starting it helps
+  else if (!onCard()) context.suspend().then(() => on && context.resume()).catch(() => {});
 }
 document.addEventListener("visibilitychange", wake);
 document.addEventListener("pointerdown", wake);

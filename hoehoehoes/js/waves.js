@@ -87,6 +87,8 @@ export function* sleighBell(rate, { bell = 0, hard = 0.6 } = {}) {
     gap *= 0.57 + 0.285 * random.even();
     gain *= 0.69 + 0.59 * random.even();
   }
+  // the ring dies away and is not cut off
+  for (let i = 0, n = Math.round(0.12 * rate); i < n; i++) out[out.length - 1 - i] *= ease(i / n);
   return level(out, 0.9);
 }
 

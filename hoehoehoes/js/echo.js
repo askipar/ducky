@@ -35,12 +35,12 @@ function* echoAt(ear, rate, seed) {
   }
   yield;
   // the images with the most bounces go through the dullness of all the walls before them
-  const out = new Float32Array(count);
+  const out = new Float32Array(count), near = 1 - DULL ** (48000 / rate);
   for (let k = most; k > 0; k--) {
     if (layers[k]) for (let i = 0; i < count; i++) out[i] += layers[k][i];
     let y = 0;
-    for (let i = 0; i < count; i++) out[i] = y += (out[i] - y) * (1 - DULL);
-    if (k % 6 === 0) yield;
+    for (let i = 0; i < count; i++) out[i] = y += (out[i] - y) * near;
+    yield;
   }
   // no boom from the walls: what is under 90 Hz stays with the direct sound
   const heavy = 1 - Math.exp(-2 * Math.PI * 90 / rate);

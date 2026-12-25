@@ -1,18 +1,25 @@
 // The register of optional looks and toys. A toy calls register() once, at the top level of a module:
 //
-//   register({ name: "rain", label: "Duck rain", start(stage) {}, stop() {}, update(dt) {}, laugh() {} });
+//   register({ name: "rain", label: "Duck rain", start(stage) {}, stop() {}, update(dt, his) {}, laugh() {} });
 //
 // Only name is needed. start is called when the toy is turned on, stop when it is turned off, update once a frame in
-// between, and boink(hard, speed), slap(speed), jiggle() and laugh() when he does those. group makes toys take turns:
-// turning one on turns the others of its group off. always starts it with the page. stage is what main.js hands to every
-// toy: scene, camera, renderer, model, parts, pictures, studio, and prepare(object), a promise that an object of the toy's
-// own can then be shown without a hitch. A toy that throws is turned off and the rest of the page goes on.
+// between, with the seconds since the last one and how many of them went by for him, which are fewer in slow motion; and
+// boink(hard, speed), slap(speed), jiggle() and laugh() when he does those. heading says under which heading of the tray it
+// stands. group makes toys take turns: turning one on turns the others of its group off. always starts it with the page.
+// stage is what main.js hands to every toy: scene, camera, renderer, model, parts, pictures, studio, and prepare(object), a
+// promise that an object of the toy's own can then be shown without a hitch. A toy that throws is turned off and the rest of
+// the page goes on.
 //
 // A big toy can wait in a module of its own until it is first turned on; the module exports start, stop and the others:
 //
 //   register({ name: "rain", label: "Duck rain", load: () => import("./toys/rain.js") });
-const toys = new Map(), running = new Set(), started = new Set();
-let stage = null, changed = () => {};
+//
+// Whatever a toy borrows from the page, such as gravity, wind or the camera, it takes in its own name. When it is turned
+// off all that is given back for it, whether its stop thought of it or not.
+const toys = new Map(), running = new Set(), started = new Set(), waiting = new Set(), listeners = [], returns = [], hearers = [];
+let stage = null, alone = null;
+
+const changed = () => listeners.forEach((fn) => fn());
 
 export function register(toy) {
   if (toys.has(toy.name)) throw new Error(`there is a toy named ${toy.name} already`);
@@ -23,16 +30,35 @@ export function register(toy) {
 
 export const allToys = () => [...toys.values()];
 export const isOn = (name) => running.has(toys.get(name));
+// True while one is on that somebody turned on.
+export const isPlaying = () => [...started].some((toy) => !toy.always);
 
 // fn() is called whenever a toy is added, turned on or turned off.
 export function onToysChanged(fn) {
-  changed = fn;
+  listeners.push(fn);
+}
+
+// For what the page lends: fn(name) is called when that toy has been turned off and takes back all it had.
+export function onReturn(fn) {
+  returns.push(fn);
+}
+
+// For what listens in on all that toys are told: fn(what, ...rest).
+export function onTell(fn) {
+  hearers.push(fn);
+}
+
+function putAway(toy) {
+  waiting.delete(toy);
+  if (alone === toy) resumeOthers(toy.name);
+  if (started.delete(toy)) call(toy, "stop");
+  for (const fn of returns) fn(toy.name);
 }
 
 function giveUp(toy, error) {
   console.error(`${toy.name} was turned off:`, error);
   running.delete(toy);
-  if (started.delete(toy)) call(toy, "stop");
+  putAway(toy);
   changed();
 }
 
@@ -62,18 +88,40 @@ export async function turnOn(name) {
   }
   started.add(toy);
   call(toy, "start", stage);
+  if (alone && alone !== toy && started.has(toy)) wait(toy);
 }
 
 export function turnOff(name) {
   const toy = toys.get(name);
   if (!running.delete(toy)) return;
-  if (started.delete(toy)) call(toy, "stop");
+  putAway(toy);
   changed();
 }
 
 export function toggle(name) {
   if (isOn(name)) turnOff(name);
   else turnOn(name);
+}
+
+function wait(toy) {
+  waiting.add(toy);
+  call(toy, "pause");
+}
+
+// While one toy has the stage to itself, as the replay does while it shows, the others get pause() once and then nothing at
+// all until resume(). Both are optional.
+export function pauseOthers(name) {
+  alone = toys.get(name) ?? null;
+  for (const toy of [...started]) if (alone && toy !== alone && !waiting.has(toy)) wait(toy);
+}
+
+export function resumeOthers(name) {
+  if (alone !== toys.get(name)) return;
+  alone = null;
+  for (const toy of [...waiting]) {
+    waiting.delete(toy);
+    call(toy, "resume");
+  }
 }
 
 // Main.js: he is ready, so toys can start.
@@ -84,5 +132,6 @@ export function openToys(theStage) {
 
 // Main.js: tells every toy that is on, such as tell("update", dt).
 export function tell(what, ...rest) {
-  for (const toy of [...started]) call(toy, what, ...rest);
+  for (const fn of hearers) fn(what, ...rest);
+  for (const toy of [...started]) if (!waiting.has(toy)) call(toy, what, ...rest);
 }

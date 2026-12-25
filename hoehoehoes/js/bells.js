@@ -7,11 +7,17 @@
 // point knows which thing it belongs to (_item) and every thing the point it turns about (pivots). Each thing gets a bone
 // of its own here, so the two meshes keep the materials they were given and are still drawn in one go each.
 import * as THREE from "../vendor/three/build/three.module.js";
+import { frame, speed } from "./clock.js";
 import { sensor } from "./input.js";
-import { drive } from "./physics.js";
+import { drive, isStanding, strikers } from "./physics.js";
 import { SkinPlane, SkinPoints, SkinSheet } from "./skinpoints.js";
+import { extra, winds } from "./world.js";
 
 const GRAVITY = 9.81, STEP_HZ = 300, MOST_PULL = 80;
+// In slow motion a frame is shorter than a step. Then the steps are this long and the picture shows what lies between them.
+const SLOW_STEP = 1 / 240;
+// How much of the wind that a hair feels a bell does.
+const CATCHES_WIND = 0.35;
 // Ring, bell and skin are put right one after another, again and again, until nothing moves farther than this, metres.
 const MOST_ROUNDS = 12, NEAR_ENOUGH = 0.0002;
 // Metres, as in metal.py: how thick the bell is, the ring at its foot where bead and loop are, and its bare wire; how far
@@ -36,7 +42,8 @@ const hangers = [], pull = vector(), hole = vector(), line = vector(), shift = v
 const loopWas = vector(), bellWas = vector(), hangs = vector(), tip = vector(), probe = vector();
 const axisX = vector(), axisY = vector(), axisZ = vector(), basis = new THREE.Matrix4(), turn = new THREE.Quaternion();
 const FORWARD = new THREE.Vector3(0, 0, 1), UPWARD = new THREE.Vector3(0, 1, 0);
-let heard = () => {};
+let heard = () => {}, slowed = false, waited = 0;
+const gust = vector();
 
 // fn(speed, side) is called when a bell rings: how fast the pellet hit it, in metres per second, and which bell it was, 1
 // for his left and -1 for his right.
@@ -50,6 +57,20 @@ function hung(down, along, out) {
   axisX.copy(along).addScaledVector(axisY, -along.dot(axisY)).normalize();
   axisZ.crossVectors(axisX, axisY);
   return out.setFromRotationMatrix(basis.makeBasis(axisX, axisY, axisZ));
+}
+
+// How ring, bell and pellet hang from a piercing, as the picture needs it: where the loop, the bell and the pellet are from
+// the hole, the way down the ring and the line it turns about, how far the bead has slid and how the bell has turned on its
+// loop. SEEN_NUMBERS numbers in a list.
+export const SEEN_NUMBERS = 17;
+function see(h, to) {
+  way.subVectors(h.loop, hole).toArray(to, 0);
+  way.subVectors(h.bell, hole).toArray(to, 3);
+  way.addVectors(h.bell, h.pellet).sub(hole).toArray(to, 6);
+  h.down.toArray(to, 9);
+  line.toArray(to, 12);
+  to[15] = h.bead;
+  to[16] = h.twist;
 }
 
 // Gives every thing in a mesh a bone that turns it about its pivot, starting from the way it hangs at rest.
@@ -89,7 +110,8 @@ export function trinkets(model, { parts }) {
     const h = { side, radius: hang.length() / 2, reach: swing.length(), hole: at.clone(), holeWas: at.clone(), line: vector(), lineWas: vector(),
                 out, nipple: top.far, stands: vector(), stood: 0, stretched: 0, speed: vector(), loop: loops[side].clone(), bell: middles[side].clone(), loopSpeed: vector(),
                 bellSpeed: vector(), down: hang.clone().normalize(), round: 0, bead: 0, twist: 0, spin: 0,
-                pellet: swing.clone().setLength(ROOM), roll: vector() };
+                pellet: swing.clone().setLength(ROOM), roll: vector(),
+                last: new Float64Array(SEEN_NUMBERS), next: new Float64Array(SEEN_NUMBERS), shown: new Float64Array(SEEN_NUMBERS) };
     h.anchor = anchorOf(rings, body, side, at, h.radius, top.vertices);
     h.stood = h.anchor.get(3, way).distanceTo(at);
     h.anchor.get(1, h.line).sub(h.anchor.get(2, way)).normalize();
@@ -164,15 +186,66 @@ function anchorOf(rings, body, side, at, radius, top) {
   return points.pack();
 }
 
-export function swing(dt) {
-  for (const h of hangers) {
+// fn(side, when, seen) is called after every step of a bell, for whoever keeps a record: side 0 is his left, when goes by
+// clock.js, and seen is the list that see() fills. Null for nobody.
+let watcher = null;
+export function onSwing(fn) {
+  watcher = fn;
+}
+
+// A blow from outside, metres per second.
+strikers.bell = (side, go) => {
+  const h = hangers[side > 0 ? 0 : 1];
+  h?.bellSpeed.add(go);
+};
+
+// Finds where the skin at a piercing is now.
+function find(h) {
+  h.holeWas.copy(h.hole);
+  h.lineWas.copy(h.line);
+  h.anchor.follow();
+  h.anchor.get(0, h.hole);
+  h.anchor.get(1, h.line).sub(h.anchor.get(2, way)).normalize();
+}
+
+// Hangs them from the skin as it is shown now the way a record says, a list for each side.
+export function showHanging(lists) {
+  hangers.forEach((h, side) => {
+    find(h);
+    place(h, lists[side]);
+  });
+}
+
+// Lets them go on hanging from there, at rest.
+export function letHang(lists) {
+  hangers.forEach((h, side) => {
+    const from = lists[side];
     h.holeWas.copy(h.hole);
     h.lineWas.copy(h.line);
-    h.anchor.follow();
+    h.loop.fromArray(from, 0).add(h.hole);
+    h.bell.fromArray(from, 3).add(h.hole);
+    h.pellet.fromArray(from, 6).add(h.hole).sub(h.bell);
+    h.down.fromArray(from, 9);
+    [h.bead, h.twist, h.spin] = [from[15], from[16], 0];
+    for (const v of [h.loopSpeed, h.bellSpeed, h.roll]) v.set(0, 0, 0);
+    for (const list of [h.last, h.next, h.shown]) list.set(from);
+  });
+}
+
+export function swing(dt) {
+  if (isStanding()) return;
+  const slow = speed() < 1;
+  if (slow !== slowed) {
+    slowed = slow;
+    waited = 0;
+    for (const h of hangers) for (const list of [h.last, h.next]) list.set(h.shown);
+  }
+  const steps = slow ? Math.floor((waited + dt) / SLOW_STEP) : Math.ceil(dt * STEP_HZ), long = slow ? SLOW_STEP : dt / steps;
+  const left = waited + dt - steps * SLOW_STEP;
+  for (const h of hangers) {
+    find(h);
     h.chest.follow();
     h.belly?.follow();
-    h.anchor.get(0, h.hole);
-    h.anchor.get(1, h.line).sub(h.anchor.get(2, way)).normalize();
     h.chest.outside(h.hole, "hole");
     h.out.copy(h.chest.normal);
     const high = h.anchor.get(3, h.stands).sub(h.hole).length();
@@ -183,17 +256,36 @@ export function swing(dt) {
       // the sensor's reading holds both gravity and the phone's own movement
       if (sensor.good) pull.copy(sensor.felt).negate();
       else pull.copy(drive).setY(drive.y - GRAVITY);
+      pull.add(extra);
+      if (winds.size) {
+        gust.set(0, 0, 0);
+        for (const blow of winds) blow(h.hole.x, h.hole.y, h.hole.z, gust, frame.to);
+        pull.addScaledVector(gust, CATCHES_WIND);
+      }
       pull.clampLength(0, MOST_PULL);
       h.speed.subVectors(h.hole, h.holeWas).divideScalar(dt);
-      const steps = Math.ceil(dt * STEP_HZ);
-      for (let i = 1; i <= steps; i++) strike = Math.max(strike, step(h, dt / steps, i / steps));
+      for (let i = 1; i <= steps; i++) {
+        const part = slow ? (i * SLOW_STEP - waited) / dt : i / steps;
+        strike = Math.max(strike, step(h, long, part));
+        if (!slow && !watcher) continue;
+        [h.last, h.next] = [h.next, h.last];
+        see(h, h.next);
+        watcher?.(h.side, frame.from + part * (frame.to - frame.from), h.next);
+      }
     }
     if (strike > SOFTEST) {
       h.spin += TWIST_KICK * strike * Math.sign(h.pellet.x * h.pellet.z || 1);
       heard(strike, h.side ? -1 : 1);
     }
-    place(h);
+    if (slow) h.last.forEach((v, k) => { h.shown[k] = v + left / SLOW_STEP * (h.next[k] - v); });
+    else {
+      hole.copy(h.hole);
+      line.copy(h.line);
+      see(h, h.shown);
+    }
+    place(h, h.shown);
   }
+  waited = slow ? left : 0;
 }
 
 // Moves a ring and its bell on by t seconds, `part` of the way through the frame. Returns how hard the pellet struck.
@@ -293,14 +385,16 @@ function rattle(h, t) {
   return hit;
 }
 
-function place(h) {
-  const { ringBone, bellBone, pelletBone, radius } = h;
-  hung(h.down, h.line, ringBone.quaternion).multiply(turn.setFromAxisAngle(FORWARD, h.bead));
+// Puts ring, bell and pellet where a list of see() has them, from where the hole is now.
+function place(h, from) {
+  const { ringBone, bellBone, pelletBone, radius, hole: at } = h;
+  hangs.fromArray(from, 9);
+  line.fromArray(from, 12);
+  hung(hangs, line, ringBone.quaternion).multiply(turn.setFromAxisAngle(FORWARD, from[15]));
   // sliding through the skin turns the ring about its own middle, not about the hole
   centre.set(0, radius, 0).applyQuaternion(ringBone.quaternion);
-  ringBone.position.copy(h.hole).addScaledVector(h.down, radius).add(centre);
-  way.subVectors(h.bell, h.loop);
-  hung(way, h.line, bellBone.quaternion).multiply(turn.setFromAxisAngle(UPWARD, h.twist));
-  bellBone.position.copy(h.loop);
-  pelletBone.position.copy(h.bell).add(h.pellet);
+  ringBone.position.copy(at).addScaledVector(hangs, radius).add(centre);
+  bellBone.position.fromArray(from, 0).add(at);
+  hung(way.fromArray(from, 3).add(at).sub(bellBone.position), line, bellBone.quaternion).multiply(turn.setFromAxisAngle(UPWARD, from[16]));
+  pelletBone.position.fromArray(from, 6).add(at);
 }

@@ -8,6 +8,7 @@
 // the lamp is as large as a door.
 import * as THREE from "../vendor/three/build/three.module.js";
 import { LAMP_CODE, lamps } from "./lamps.js";
+import { BEND_CODE, bends } from "./poses.js";
 
 // What the pictures have to hold, page coordinates, and the layer of the scene that is in them.
 const LOW = [-0.52, -0.95, -0.12], HIGH = [0.52, 0.66, 0.38], LAYER = 1;
@@ -31,16 +32,28 @@ let now = null, rest = null, size = 0, restDrawn = false, busy = false;
 const ACROSS = 512, kept = [];
 
 const outline = new THREE.ShaderMaterial({
-  uniforms: { uStill: { value: false } },
+  uniforms: { uStill: { value: false }, ...bends },
   vertexShader: `
-#include <skinning_pars_vertex>
 uniform bool uStill;
+#ifdef USE_SKINNING
+#include <skinning_pars_vertex>
+${BEND_CODE}
+vec4 moveOf(float bone, vec4 at) {
+  vec3 grows;
+  return (bone == 0.0 ? stillMove(at.xyz, grows) : getBoneMatrix(bone)) * at;
+}
+#endif
 void main() {
   vec4 at = vec4(position, 1.0), moved = at;
+  #ifdef USE_SKINNING
   if (!uStill) {
-    moved = getBoneMatrix(skinIndex.x) * at * skinWeight.x + getBoneMatrix(skinIndex.y) * at * skinWeight.y
-      + getBoneMatrix(skinIndex.z) * at * skinWeight.z + getBoneMatrix(skinIndex.w) * at * skinWeight.w;
+    moved = moveOf(skinIndex.x, at) * skinWeight.x + moveOf(skinIndex.y, at) * skinWeight.y
+      + moveOf(skinIndex.z, at) * skinWeight.z + moveOf(skinIndex.w, at) * skinWeight.w;
   }
+  #else
+  // what a toy adds was not there at rest
+  moved = uStill ? vec4(0.0, 0.0, -1e6, 1.0) : modelMatrix * at;
+  #endif
   gl_Position = projectionMatrix * viewMatrix * vec4(moved.xyz, 1.0);
 }`,
   fragmentShader: "void main() { gl_FragColor = vec4(1.0); }",

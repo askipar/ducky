@@ -4,9 +4,24 @@
 // material whose shader ends with three's <tonemapping_fragment> and <colorspace_fragment> comes out on the same film.
 // The order of drawing: solid things, then the set behind them, then what blends (the hair), last the finish over
 // everything: the legs' fade, the vignette and the grain. So nothing else needs to fade the legs.
+//
+// For the toys, `by` being the toy's name:
+//   borrowCamera(by)   the camera, or null while another toy has it: { look({ x, y, zoom, side }, seconds), give(seconds) }.
+//                      look glides there: x and y are the place of the page's space that is in the middle, zoom goes from 0.55
+//                      (a wide shot) over 1 (as usual) to 5, side is how far round to his left it stands, in radians, at most
+//                      0.25 either way. What is left out stays as it is. Visitors cannot zoom until give glides back to
+//                      where they were
+//   houseLight(by, { him, room, fairy }, seconds)   times the usual light, on him, on the set behind him and of its fairy
+//                      lights, 0 to 2: numbers, or [red, green, blue] for him and room. null gives it back
+//   chaseLights(by, strength, beat)   the fairy lights take turns, 0 to 1 of the way: a quarter of them flares up whenever beat
+//                      passes a whole number
+// layers.js puts things in front of him and behind him, party.js has coloured lights, snow.js the snow.
 import * as THREE from "../vendor/three/build/three.module.js";
+import { speed } from "./clock.js";
+import { Glide } from "./glide.js";
 import { hangProbe, setLamps } from "./lamps.js";
 import { aimShade, castShade, sizeShade } from "./shade.js";
+import { onReturn } from "./toys.js";
 
 // How finely and how fully the scene is drawn, best first: shading says how much work the materials put in (0 the most),
 // shade how many pixels the pictures of the moving shade have on a side, hair is the share of the strands, finish whether
@@ -20,10 +35,10 @@ const QUALITY = [
 ];
 export const LOWEST_QUALITY = QUALITY.length - 1;
 const params = new URLSearchParams(location.search);
-// ?lite is where a device that cannot keep up ends: the lowest level, and no edge smoothing, which can only be
-// chosen when the renderer is made. The page reloads itself into it (hud.js). ?quality=2 holds one level: for a look
-// at it, and for screenshots on virtual time, where frames come slowly.
-export const LITE = params.has("lite");
+// The light version is where a device that cannot keep up ends: the lowest level, and no edge smoothing, which can only be
+// chosen when the renderer is made. The page starts itself again in it (pace.js), and ?lite asks for it. ?quality=2 holds
+// one level: for a look at it, and for screenshots on virtual time, where frames come slowly.
+export const LITE = params.has("lite") || Boolean(history.state?.lite);
 const asked = LITE ? LOWEST_QUALITY : params.get("quality");
 export const qualityPinned = asked !== null;
 export let quality = qualityPinned ? THREE.MathUtils.clamp(Math.round(Number(asked)) || 0, 0, LOWEST_QUALITY) : 0;
@@ -35,21 +50,31 @@ export const OFF = new Set((params.get("off") ?? "").split(",").filter(Boolean))
 
 // Blender's AgX with medium high contrast, which the photographs are developed with, fitted: greys come out within one
 // step of 255, skin, reds and gold within two or three. A mixing of the channels, a curve over the logarithm of the light
-// whose dark and light halves bend differently, and the mixing taken back.
-const FILM = `vec3 CustomToneMapping(vec3 color) {
+// whose dark and light halves bend differently, and the mixing taken back. Then, as in the photographs, the light end is
+// lifted, so that white hair in the key light is white (LIFT in model/mooboink/studio.py), and EXPOSURE goes with it.
+// uHouse is what toys add to the light on him, as a share of it: a material that does not have it stays as it is.
+const FILM = `uniform vec3 uHouse;
+vec3 CustomToneMapping(vec3 color) {
+  color *= 1.0 + uHouse;
   const mat3 MIX = mat3(0.532706, 0.111052, 0.089363, 0.307397, 0.718529, 0.179791, 0.103796, 0.117680, 0.676000);
   const mat3 BACK = mat3(1.926183, -0.233065, -0.192463, -0.703546, 1.309228, -0.281262, -0.183708, -0.041915, 1.513770);
   vec3 stops = log2(max(MIX * color * toneMappingExposure, vec3(1e-9))) + 2.524171;
   vec3 light = step(0.0, stops), reach = mix(vec3(0.566092), vec3(0.696594), light), bend = mix(vec3(1.511848), vec3(1.523015), light);
   vec3 x = 0.170902 * stops / reach;
   vec3 tone = 0.484877 + reach * x / pow(1.0 + pow(max(abs(x), vec3(1e-6)), bend), 1.0 / bend);
-  return clamp(BACK * pow(max(tone, vec3(0.0)), vec3(2.4)), 0.0, 1.0);
+  vec3 shown = BACK * pow(max(tone, vec3(0.0)), vec3(2.4));
+  float top = max(shown.r, max(shown.g, shown.b));
+  return clamp(shown * (1.0 + 0.30 * smoothstep(0.15, 0.60, top)), 0.0, 1.0);
 }`;
+export const EXPOSURE = 1.19;
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
   .replace("vec3 CustomToneMapping( vec3 color ) { return color; }", FILM);
 
+export const house = { uHouse: { value: new THREE.Vector3() } };
+
 export const renderer = new THREE.WebGLRenderer({ antialias: !LITE && !OFF.has("aa"), alpha: false });
 renderer.toneMapping = THREE.CustomToneMapping;
+renderer.toneMappingExposure = EXPOSURE;
 document.body.prepend(renderer.domElement);
 
 export const scene = new THREE.Scene();
@@ -62,10 +87,14 @@ const shot = { target: new THREE.Vector3(0, -0.075, 0.1), raise: 0.05, fov: 18, 
 // How far the zoomed picture may wander from the middle, and how deep the scene is before and behind it.
 const WANDER_X = 0.36, WANDER_Y = 0.60, DEPTH = 0.8;
 const ZOOM_MAX = 5, ZOOM_EASE = 10;
+// How far out a toy may zoom, how far round it may go, radians, and how low it may look from nearer than CLOSE.
+const ZOOM_MIN = 0.55, ROUND = 0.25, CLOSE = 1.2, LOW = -0.26;
 // The legs fade out between these heights: a picture that shows more than his thighs would show their cut ends.
 const FADE_FROM = -0.78, FADE_TO = -0.93, DARK = 0.65;
 const SENSOR_WIDTH = 320;
 export const camera = new THREE.PerspectiveCamera(shot.fov, 1, 0.1, 10);
+// fn(dt) for each of these is called right before a picture is drawn, after everything has moved.
+export const beforeDrawing = new Set();
 
 // Metres per pixel at the figure, shared with the hair, which never draws a strand thinner than a pixel.
 export const pixel = { value: 0.001 };
@@ -74,8 +103,12 @@ export let metresPerPixel = 0.001;
 // the canvas in pixels, metres per canvas pixel, and the height in metres of the middle; x of the middle is in sideways.
 export const fade = { value: new THREE.Vector2() };
 export const view = { value: new THREE.Vector4() }, sideways = { value: 0 };
-let zoom = 1, zoomGoal = 1, lift = 0;
+let zoom = 1, zoomGoal = 1, round = 0, lift = 0, lifted = 1;
 const focus = new THREE.Vector2(), focusGoal = new THREE.Vector2(), aim = new THREE.Vector3();
+// While a toy has the camera, or it is on its way back, these say where it is: focus, the logarithm of the zoom, round, and
+// whether spare room goes over his hat, which it does not for a toy, so that what it asks for is in the middle.
+const glides = [new Glide(), new Glide(), new Glide(), new Glide(), new Glide(1)];
+let borrower = null, away = false;
 
 const tangent = () => Math.tan(THREE.MathUtils.degToRad(shot.fov / 2));
 
@@ -85,13 +118,13 @@ function frame() {
   const w = innerWidth, h = innerHeight, wide = tangent(), [across, tall] = shot.fit, { target } = shot;
   const aspect = w / h, d = Math.max(tall / 2 / wide, across / 2 / (wide * aspect));
   // a window taller than he needs has its spare room over his hat, so that his legs run on to its lower edge
-  lift = Math.max(0, d * wide - tall / 2) / zoom;
+  lift = lifted * Math.max(0, d * wide - tall / 2) / zoom;
   metresPerPixel = 2 * d * wide / h / zoom;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(wide / zoom));
   camera.aspect = aspect;
   camera.near = d - DEPTH;
   camera.far = d + DEPTH;
-  camera.position.set(target.x, target.y + shot.raise, target.z + d);
+  camera.position.set(target.x + d * Math.sin(round), target.y + shot.raise, target.z + d * Math.cos(round));
   camera.lookAt(target);
   camera.setViewOffset(w, h, focus.x / metresPerPixel, -(focus.y + lift) / metresPerPixel, w, h);
   const ratio = renderer.getPixelRatio(), step = metresPerPixel / ratio;
@@ -100,11 +133,14 @@ function frame() {
   view.value.set(w * ratio / 2, h * ratio / 2, step, aim.y);
   sideways.value = aim.x;
   fade.value.set(h * ratio / 2 + (FADE_FROM - aim.y) / step, h * ratio / 2 + (FADE_TO - aim.y) / step);
-  placeSet(wide * aspect / zoom, wide / zoom, focus.x / d, focus.y / d);
+  // the set is as large as the window at least
+  const near = Math.max(zoom, 1);
+  placeSet(wide * aspect / near, wide / near, focus.x / d - PARALLAX * round, focus.y / d);
 }
 
 // Zooms by a factor, holding still the point of the figure under (x, y) of the window, if one is given.
 export function zoomBy(factor, x = innerWidth / 2, y = innerHeight / 2) {
+  if (away) return;
   const before = zoomGoal;
   zoomGoal = THREE.MathUtils.clamp(zoomGoal * factor, 1, ZOOM_MAX);
   const step = metresPerPixel * zoom / before, shift = 1 - before / zoomGoal;
@@ -118,6 +154,7 @@ export function zoomBy(factor, x = innerWidth / 2, y = innerHeight / 2) {
 
 // Goes straight to a zoom with this place, in metres from the middle of the picture, in the middle.
 export function zoomTo(factor, x, y) {
+  if (away) return;
   zoom = zoomGoal = factor;
   focus.set(x, y);
   focusGoal.copy(focus);
@@ -126,13 +163,55 @@ export function zoomTo(factor, x, y) {
 
 export function easeZoom(dt) {
   lean.lerp(leanGoal, Math.min(1, dt * LEAN_EASE));
-  if (Math.abs(zoomGoal - zoom) > 1e-4 || focus.distanceToSquared(focusGoal) >= 1e-9) {
+  dim(dt);
+  if (away) follow(dt);
+  else if (Math.abs(zoomGoal - zoom) > 1e-4 || focus.distanceToSquared(focusGoal) >= 1e-9) {
     const ease = Math.min(1, dt * ZOOM_EASE);
     zoom += (zoomGoal - zoom) * ease;
     focus.lerp(focusGoal, ease);
     frame();
   }
+  for (const fn of beforeDrawing) fn(dt);
 }
+
+export function borrowCamera(by) {
+  if (borrower && borrower !== by) return null;
+  if (!away) [focus.x, focus.y, Math.log(zoom), round, lifted].forEach((at, k) => Object.assign(glides[k], { at, goal: at, speed: 0 }));
+  borrower = by;
+  away = true;
+  const mine = () => borrower === by;
+  return { look: (where, seconds) => mine() && look(where, seconds), give: (seconds) => mine() && giveBack(seconds) };
+}
+
+function look({ x, y, zoom: near, side }, seconds = 1.2) {
+  const { target } = shot, { clamp } = THREE.MathUtils, factor = clamp(near ?? Math.exp(glides[2].goal), ZOOM_MIN, ZOOM_MAX);
+  const down = Math.max(y ?? glides[1].goal + target.y, factor > CLOSE ? LOW : -WANDER_Y);
+  aimAt([clamp((x ?? glides[0].goal + target.x) - target.x, -WANDER_X, WANDER_X), Math.min(down - target.y, WANDER_Y), Math.log(factor),
+         clamp(side ?? glides[3].goal, -ROUND, ROUND), 0], seconds);
+}
+
+// Those who asked their device for less motion get cuts.
+const aimAt = (goals, seconds) => goals.forEach((goal, k) => glides[k].to(goal, STILL ? 0 : seconds));
+
+function giveBack(seconds = 0.9) {
+  borrower = null;
+  aimAt([focusGoal.x, focusGoal.y, Math.log(zoomGoal), 0, 1], seconds);
+}
+
+function follow(dt) {
+  const moving = glides.map((glide) => glide.step(dt)).includes(true);
+  focus.set(glides[0].at, glides[1].at);
+  zoom = Math.exp(glides[2].at);
+  round = glides[3].at;
+  lifted = glides[4].at;
+  if (!moving && !borrower) {
+    away = false;
+    focus.copy(focusGoal);
+    zoom = zoomGoal;
+  }
+  if (moving || !away) frame();
+}
+onReturn((by) => borrower === by && giveBack());
 
 const point = new THREE.Vector3();
 // Where a point of the world falls in the window, in pixels.
@@ -146,12 +225,16 @@ export function onScreen(world, out) {
 // The picture of the set stands behind him like a wall and fills the camera's whole view; its lens is the camera's, so
 // it grows with the zoom. LEAN is how far it slides, as a share of its height, against the pointer or the tilt of the
 // phone, OVER how much larger it is than the view so that its edge never shows.
-const SET_ASPECT = 16 / 9, LEAN = 0.012, OVER = 1.03, LEAN_EASE = 3, TILT = 25;
+// PARALLAX is how far it slides, as a slope of the lens, when the camera goes round him, for each radian.
+const SET_ASPECT = 16 / 9, LEAN = 0.012, OVER = 1.03, LEAN_EASE = 3, TILT = 25, PARALLAX = 0.35;
 const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lean = new THREE.Vector2(), leanGoal = new THREE.Vector2();
-// uWindow: the middle of the window and half its size, in the picture's own 0 to 1. uSlide: how far the set has slid.
+// uWindow: the middle of the window and half its size, in the picture's own 0 to 1. uSlide: how far the set has slid. uBack:
+// what toys make of its light. uFairy: how much brighter its fairy lights are, as a share, and the strength and the beat of
+// their chase.
 const set = {
   uSet: { value: null }, uWindow: { value: new THREE.Vector4(0.5, 0.5, 0.5, 0.5) }, uSlide: { value: lean },
+  uBack: { value: new THREE.Vector3(1, 1, 1) }, uFairy: { value: new THREE.Vector3() },
   uTime: { value: 0 }, uFade: fade, uVignette: { value: 0 }, uCanvas: { value: new THREE.Vector2() },
 };
 
@@ -174,16 +257,68 @@ if (!STILL) {
 // halfWide and halfTall are the window's half size as slopes of the lens; x and y its middle.
 function placeSet(halfWide, halfTall, x, y) {
   // a window wider than the picture gets the picture's width
-  const tall = Math.max(tangent(), halfWide * zoom / SET_ASPECT) * OVER, wide = tall * SET_ASPECT;
-  set.uWindow.value.set(0.5 + x / wide / 2, 0.5 + y / tall / 2, halfWide / wide / 2, halfTall / tall / 2);
+  const tall = Math.max(tangent(), halfWide * Math.max(zoom, 1) / SET_ASPECT) * OVER, wide = tall * SET_ASPECT;
+  const w = halfWide / wide / 2, h = halfTall / tall / 2;
+  set.uWindow.value.set(THREE.MathUtils.clamp(0.5 + x / wide / 2, w, 1 - w), 0.5 + y / tall / 2, w, h);
 }
+
+// ---- what toys make of the light
+
+// To each toy that asks, numbers that glide: three for him, three for the set, one for the fairy lights. They multiply.
+const wishes = new Map(), chase = new Glide(), LIT = 7;
+let chaser = null;
+const three = (light) => (Array.isArray(light) ? light : [light, light, light]);
+
+export function houseLight(by, light, seconds = 1) {
+  const { him = 1, room = 1, fairy = 1 } = light ?? {};
+  if (!wishes.has(by)) wishes.set(by, { glides: Array.from({ length: LIT }, () => new Glide(1)), over: false });
+  const wish = wishes.get(by);
+  wish.over = !light;
+  [...three(him), ...three(room), fairy].forEach((to, k) => wish.glides[k].to(THREE.MathUtils.clamp(to, 0, 2), seconds));
+}
+
+export function chaseLights(by, strength, beat = 0) {
+  if (chaser !== by && chaser && strength) return;
+  chaser = strength ? by : null;
+  chase.to(strength, 0.4);
+  if (strength) set.uFairy.value.z = beat % 4;
+}
+
+function dim(dt) {
+  let moving = chase.step(dt);
+  for (const [by, { glides, over }] of wishes) {
+    const moved = glides.map((glide) => glide.step(dt)).includes(true);
+    moving ||= moved;
+    if (over && !moved) wishes.delete(by);
+  }
+  if (!moving) return;
+  const all = Array.from({ length: LIT }, (_, k) => [...wishes.values()].reduce((product, { glides }) => product * glides[k].at, 1));
+  house.uHouse.value.set(all[0] - 1, all[1] - 1, all[2] - 1);
+  set.uBack.value.set(all[3], all[4], all[5]);
+  set.uFairy.value.x = all[6] - 1;
+  set.uFairy.value.y = chase.at;
+}
+onReturn((by) => {
+  if (wishes.has(by)) houseLight(by, null);
+  if (chaser === by) chaseLights(by, 0);
+});
+
+// ---- the sheets it is drawn on
 
 const screenful = new THREE.PlaneGeometry(2, 2);
 const SET_CODE = `
+#define WALL 0.07
 uniform sampler2D uSet;
 uniform vec4 uWindow;
 uniform vec2 uSlide;
-vec3 setAt(vec2 at) { return texture2D(uSet, vec2(at.x, 1.0 - at.y)).rgb; }
+uniform vec3 uBack, uFairy;
+vec3 setAt(vec2 at) {
+  vec3 light = texture2D(uSet, vec2(at.x, 1.0 - at.y)).rgb * uBack;
+  if (uFairy.x == 0.0) return light;
+  // whatever is brighter than the wall is a fairy light
+  float over = max(dot(light / max(uBack, vec3(0.01)), vec3(0.2126, 0.7152, 0.0722)) - WALL, 0.0);
+  return light * (1.0 + uFairy.x * over / (over + WALL));
+}
 `;
 const CORNER = `
 uniform vec4 uWindow;
@@ -229,23 +364,26 @@ function fairyLights({ disc, lights }) {
 uniform vec4 uWindow;
 uniform vec2 uSlide;
 uniform float uTime;
+uniform vec3 uFairy;
 attribute vec4 spot;
 varying vec2 vDisc;
-varying float vGain;
+varying float vGain, vShift;
 void main() {
   vDisc = position.xy * 1.1;
   vec2 place = spot.xy + vDisc * ${(disc / 2).toFixed(5)} * vec2(${(1 / SET_ASPECT).toFixed(4)}, 1.0) + uSlide * vec2(${(1 / SET_ASPECT).toFixed(4)}, 1.0);
   float pace = 0.5 + 1.3 * fract(spot.z * 7.3), wave = sin(uTime * pace + spot.z * 40.0) + 0.5 * sin(uTime * pace * 2.3 + spot.z * 90.0);
-  vGain = spot.w * wave;
+  vGain = spot.w * wave * min(1.0 + uFairy.x, 1.0);
+  float since = mod(uFairy.z - float(gl_InstanceID % 4), 4.0);
+  vShift = uFairy.y * (0.75 * exp(-1.6 * since) - 0.20);
   gl_Position = vec4((place - uWindow.xy) / uWindow.zw, 1.0, 1.0);
 }`,
     fragmentShader: `
 varying vec2 vDisc;
-varying float vGain;
+varying float vGain, vShift;
 void main() {
-  float inside = 1.0 - smoothstep(0.98, 1.04, length(vDisc)), breath = 0.05 * vGain * inside;
+  float inside = 1.0 - smoothstep(0.98, 1.04, length(vDisc));
   // a lamp that dims gets warmer
-  gl_FragColor = vec4(0.5 + breath * vec3(0.8, 1.0, 1.5), 1.0);
+  gl_FragColor = vec4(0.5 + inside * (0.05 * vGain * vec3(0.8, 1.0, 1.5) + vShift), 1.0);
 }`,
     // twice the product: a half leaves things as they are
     blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor,
@@ -278,6 +416,8 @@ void main() {
 }`,
   depthTest: false, transparent: true,
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor,
+  // the canvas stays opaque, or the page behind it shines through where the legs are gone
+  blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
 });
 finish.renderOrder = 1000;
 
@@ -310,10 +450,10 @@ export function thermalCamera(enabled) {
   resize();
 }
 
-// Moves one level down the list, or straight to the bottom. Reports false when there is nowhere to go.
-export function lowerQuality(toLowest) {
+// Moves so many levels down the list in one go, so that the hair is combed once. Reports false when there is nowhere to go.
+export function lowerQuality(steps = 1) {
   if (qualityPinned || quality === LOWEST_QUALITY) return false;
-  quality = toLowest ? LOWEST_QUALITY : quality + 1;
+  quality = Math.min(LOWEST_QUALITY, quality + steps);
   applyQuality();
   frame();
   return true;
@@ -324,10 +464,19 @@ function resize() {
   frame();
 }
 addEventListener("resize", resize);
+// Safari sends no resize when its window goes to a screen with finer or coarser pixels
+(function watchPixels() {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { resize(); watchPixels(); }, { once: true });
+})();
 resize();
 
+// Seconds, and how many of them went by for nobody in slow motion.
+let seen = performance.now() / 1000, lost = 0;
 scene.onBeforeRender = () => {
-  if (!STILL) set.uTime.value = performance.now() / 1000 % 3600;
+  const at = performance.now() / 1000;
+  lost += (at - seen) * (1 - speed());
+  seen = at;
+  if (!STILL) set.uTime.value = (at - lost) % 3600;
   castShade(renderer, scene);
 };
 
