@@ -9,7 +9,7 @@
 import * as THREE from "../vendor/three/build/three.module.js";
 import { bat, drive, laugh, meets, nudge, touch, twitch } from "./physics.js";
 import { camera, metresPerPixel } from "./stage.js";
-import { onReturn } from "./toys.js";
+import { guard, onReturn } from "./toys.js";
 
 const SHAKE_GAIN = 1.5, TILT_GAIN = 0.35, GRAVITY_BLEND = 0.04, GRAVITY = 9.81;
 // A drag that starts beside him, or on something that does not wobble, shakes all of him by this share.
@@ -19,7 +19,8 @@ const SHAKE_ALL = 0.45;
 const TAP_MS = 260, TAP_PX = 8, TICKLES = /^(belly|navel|under)/, TWITCHES = /^(pec|tip|inner|outer)/;
 const KEY_PUSH = 0.075, KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 // Android reports the reaction to gravity (+9.81 on the axis pointing up); iOS reports the opposite sign.
-const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+// An iPad calls itself a Mac.
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
 
 // Read by the debug readout and by the bells.
 export const sensor = { raw: 0, good: 0, permission: "not needed", felt: new THREE.Vector3() };
@@ -35,7 +36,8 @@ addEventListener("devicemotion", (e) => {
   sensor.raw++;
   if (!g || g.x === null) return;
   sensor.good++;
-  const sign = IOS ? -1 : 1, a = THREE.MathUtils.degToRad(screen.orientation?.angle ?? 0);
+  // the sensor's axes are those of an iPad held upright, but its screen.orientation counts from landscape
+  const sign = IOS ? -1 : 1, a = THREE.MathUtils.degToRad(window.orientation ?? screen.orientation?.angle ?? 0);
   const c = Math.cos(a), sn = Math.sin(a), ax = g.x * sign, ay = g.y * sign;
   felt.set(ax * c - ay * sn, ax * sn + ay * c, g.z * sign);
   if (gravity.lengthSq() === 0) gravity.copy(felt);
@@ -43,7 +45,7 @@ addEventListener("devicemotion", (e) => {
   drive.copy(gravity).sub(felt).multiplyScalar(SHAKE_GAIN);
   drive.x -= gravity.x * TILT_GAIN;
   drive.y -= (gravity.y - GRAVITY) * TILT_GAIN;
-  drive.z -= gravity.z * TILT_GAIN;
+  // nothing along z: drawn back into him, the two sides of his chest no longer meet under one finger
 });
 
 // iOS only grants the motion sensor from a tap, and only on click, not on pointerdown.
@@ -60,7 +62,7 @@ addEventListener("click", (e) => {
 const hands = new Map(), caster = new THREE.Raycaster(), spot = new THREE.Vector2(), borrowers = new Map();
 
 export function borrowHands(by, fn) {
-  if (fn) borrowers.set(by, fn);
+  if (fn) borrowers.set(by, guard(by, fn));
   else borrowers.delete(by);
 }
 onReturn((by) => borrowers.delete(by));

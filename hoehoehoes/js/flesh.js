@@ -336,7 +336,8 @@ export class Flesh {
     this.followGrips();
     for (let i = 0, j = 0; i < n; i++, j += 3) {
       const x = moved[j], y = moved[j + 1], z = moved[j + 2], nx = out[j], ny = out[j + 1], nz = out[j + 2];
-      const far = Math.min(6, (x * x + y * y + z * z) * bend[i]), stiff = hold[i] * (1 + far + 3 * far * far);
+      // no stiffer than a step can follow, or a stiff spot that is once far out flips to and fro for good
+      const far = Math.min(6, 100 / Math.sqrt(hold[i]), (x * x + y * y + z * z) * bend[i]), stiff = hold[i] * (1 + far + 3 * far * far);
       const lift = x * nx + y * ny + z * nz, firm = hold[i] * lift * (lift < 0 ? PRESS * (1 + (lift / PRESS_DEEP) ** 2) : LIFT);
       const slow = 1 / (1 + drag[i] * t), k = light[i];
       const vx = (speed[j] + t * (force[j] * k - stiff * x - firm * nx + drive.x + push[j])) * slow;

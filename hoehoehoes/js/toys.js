@@ -71,6 +71,22 @@ function call(toy, what, ...rest) {
   }
 }
 
+// A function of a toy's that the page calls in the middle of a picture. If it throws, that toy is turned off and the page
+// goes on.
+export function guard(by, fn) {
+  let broken = false;
+  return (a, b, c, d, e) => {
+    if (broken) return undefined;
+    try {
+      return fn(a, b, c, d, e);
+    } catch (error) {
+      broken = true;
+      if (!toys.has(by)) throw error;
+      return void giveUp(toys.get(by), error);
+    }
+  };
+}
+
 export async function turnOn(name) {
   const toy = toys.get(name);
   if (!toy || !stage || running.has(toy)) return;

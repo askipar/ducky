@@ -8,7 +8,7 @@
 //                               the fur, 150 lays it flat, 500 is a machine. null takes the wind away again
 import * as THREE from "../vendor/three/build/three.module.js";
 import { Glide } from "./glide.js";
-import { onReturn } from "./toys.js";
+import { guard, onReturn } from "./toys.js";
 
 export const EARTH = 9.81, HEAVIEST = 3;
 const GIVEN_BACK_S = 1.5;
@@ -44,8 +44,9 @@ export function wind(by, fn) {
   winds.delete(blowing.get(by));
   blowing.delete(by);
   if (!fn) return;
-  blowing.set(by, fn);
-  winds.add(fn);
+  const blow = guard(by, fn);
+  blowing.set(by, blow);
+  winds.add(blow);
 }
 
 onReturn((by) => {

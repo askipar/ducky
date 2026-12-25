@@ -10,7 +10,7 @@
 // There is no way to move his hips back and forth, on purpose.
 import * as THREE from "../vendor/three/build/three.module.js";
 import { Glide } from "./glide.js";
-import { onReturn } from "./toys.js";
+import { guard, onReturn } from "./toys.js";
 
 // The most of each that he can do, in radians or metres. He comes near to it ever more slowly. Left is his own.
 export const POSES = {
@@ -62,7 +62,7 @@ export function pose(by, what, seconds) {
   lead();
   if (typeof what === "function") {
     if (!had) one.level.to(1, seconds ?? COME_S);
-    Object.assign(one, { fn: what, glides: null });
+    Object.assign(one, { fn: guard(by, what), glides: null });
     return;
   }
   one.glides ??= Array.from(one.last, (at) => new Glide(at));

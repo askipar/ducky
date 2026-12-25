@@ -181,6 +181,8 @@ export function attach(model, { parts }) {
   flesh.shares = Float64Array.from({ length: 2 * flesh.n }, (_, k) => shareAt(flesh.place[3 * (k >> 1) + 1])[k & 1]);
   for (const r of riders) if (r.bone.parent === root) [r.hips, r.chest] = shareAt(r.rest.y + rootRest.y);
   numbers = new Float64Array(3 * (flesh.n + riders.length + swingers.length) + POSE_NUMBERS + 1);
+  // however the phone is held as he appears is not a shake
+  for (const from of [driveAtJiggle, driveWas]) from.copy(drive);
 }
 
 // The hat goes with the head by a bone of its own, so that it can be lifted: in the hat's meshes that bone takes the place
@@ -231,7 +233,7 @@ function did(by) {
 
 // Adds to the speed of one of the springs, or of all of him when there is none: how far a hand moved, in metres.
 export function nudge(spring, vx, vy, vz = 0, by = "") {
-  if (!flesh) return;
+  if (!flesh || standing) return;
   const push = (s) => s.v.add(way.set(vx, vy, vz).multiplyScalar(s.type.gain));
   if (spring?.type) push(spring);
   else {
@@ -335,7 +337,7 @@ function hold({ mesh, v }) {
   const joints = [0, 1, 2, 3].map((k) => skinIndex.getComponent(v, k)), shares = joints.map((_, k) => skinWeight.getComponent(v, k));
   const names = joints.map((joint) => bones[joint].name), place = vector().fromBufferAttribute(position, v);
   const most = names[shares.indexOf(Math.max(...shares))];
-  if (region(most) === "cheek" || swingers.some((s) => s.name === most)) return holdSwinger(mass[most] ?? mass.head);
+  if (region(most) === "cheek" || most === "hat" || swingers.some((s) => s.name === most)) return holdSwinger(mass[most] ?? mass.head);
   normal.fromBufferAttribute(faces, v);
   // what rides on the flesh is held by the flesh under it
   const near = flesh.around(place, 0.05, normal), under = near.indexOf(Math.max(...near));
@@ -357,15 +359,14 @@ function hold({ mesh, v }) {
 }
 
 function holdSwinger(s) {
-  const reach = 1.6 * s.type.far, from = s.x.clone();
-  s.goal = from.clone();
+  const reach = 1.6 * s.type.far, from = s.x.clone(), mine = s.goal = from.clone();
   return { name: s.name, place: s.centre,
            pull(x, y) {
              const give = saturate(Math.hypot(x, y), reach);
-             s.goal.set(from.x + x * give, from.y + y * give, from.z);
+             s.goal = mine.set(from.x + x * give, from.y + y * give, from.z);
              did();
            },
-           let() { s.goal = null; } };
+           let() { if (s.goal === mine) s.goal = null; } };
 }
 
 // ---- moving on
@@ -582,7 +583,7 @@ function count(dt) {
   }
   flesh.slap = 0;
   sinceJiggle += dt;
-  if (way.copy(drive).sub(driveAtJiggle).lengthSq() > JIGGLE_PUSH * JIGGLE_PUSH) caused = true;
+  if (counts() && way.copy(drive).sub(driveAtJiggle).lengthSq() > JIGGLE_PUSH * JIGGLE_PUSH) caused = true;
   if (!turned || !caused || sinceJiggle < JIGGLE_GAP) return;
   sinceJiggle = 0;
   caused = false;

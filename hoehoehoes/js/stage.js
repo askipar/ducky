@@ -245,7 +245,8 @@ if (!STILL) {
   let level = null;
   addEventListener("deviceorientation", (e) => {
     if (e.gamma === null) return;
-    const turned = (screen.orientation?.angle ?? 0) % 180 !== 0;
+    // an iPad's screen.orientation counts from landscape, its sensor from upright
+    const turned = (window.orientation ?? screen.orientation?.angle ?? 0) % 180 !== 0;
     const [across, along] = turned ? [e.beta, e.gamma] : [e.gamma, e.beta];
     // however the phone is held becomes level after a while
     level = level === null ? along : level + (along - level) * 0.01;
